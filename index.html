@@ -107,7 +107,7 @@
         </div>
 
         <p class="mt-auto pt-4 text-[11px] leading-relaxed text-paper/40">
-          HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (973 từ) · HSK 4 (1000 từ).
+          HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (973 từ) · HSK 3 Sách (492 từ) · HSK 4 (1000 từ).
         </p>
       </div>
     </div>
@@ -159,6 +159,9 @@
           <button data-view="sentence" class="nav-btn glass rounded-xl px-3.5 py-2.5 text-sm flex items-center gap-2.5 hover:border-gold/40 transition">
             <i data-lucide="sparkles" class="w-4 h-4 text-gold"></i> <span>Luyện đặt câu</span>
           </button>
+          <button data-view="grammar" class="nav-btn glass rounded-xl px-3.5 py-2.5 text-sm flex items-center gap-2.5 hover:border-gold/40 transition">
+            <i data-lucide="library" class="w-4 h-4 text-violet-400"></i> <span>Ngữ pháp</span>
+          </button>
           <button data-view="reading" class="nav-btn glass rounded-xl px-3.5 py-2.5 text-sm flex items-center gap-2.5 hover:border-gold/40 transition">
             <i data-lucide="book-marked" class="w-4 h-4 text-amber-400"></i> <span>Luyện đọc</span>
           </button>
@@ -182,7 +185,7 @@
         <input type="file" id="import-file-input" name="import-file" accept=".json" class="hidden" aria-label="Tải lên tệp sao lưu tiến độ" />
 
         <p class="mt-auto text-[11px] leading-relaxed text-paper/40">
-          HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (973 từ) · HSK 4 (1000 từ). Chuẩn HSK 3.0 với 12 nhóm chủ đề.
+          HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (973 từ) · HSK 3 Sách (492 từ) · HSK 4 (1000 từ).
         </p>
       </aside>
 
@@ -236,6 +239,9 @@
           <button data-view="sentence" class="nav-btn shrink-0 glass rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5 transition">
             <i data-lucide="sparkles" class="w-3.5 h-3.5 text-gold"></i> <span>Đặt câu</span>
           </button>
+          <button data-view="grammar" class="nav-btn shrink-0 glass rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5 transition">
+            <i data-lucide="library" class="w-3.5 h-3.5 text-violet-400"></i> <span>Ngữ pháp</span>
+          </button>
           <button data-view="reading" class="nav-btn shrink-0 glass rounded-xl px-3.5 py-2 text-xs flex items-center gap-1.5 transition">
             <i data-lucide="book-marked" class="w-3.5 h-3.5 text-amber-400"></i> <span>Đọc hiểu</span>
           </button>
@@ -252,6 +258,7 @@
         <section id="view-quiz" class="scene hidden"></section>
         <section id="view-listening" class="scene hidden"></section>
         <section id="view-sentence" class="scene hidden"></section>
+        <section id="view-grammar" class="scene hidden"></section>
         <section id="view-reading" class="scene hidden"></section>
         <section id="view-typing" class="scene hidden"></section>
       </main>
@@ -265,8 +272,10 @@
     <script src="js/data.js"></script>
     <script src="js/data-hsk2.js"></script>
     <script src="js/data-hsk3.js"></script>
+    <script src="js/data-hsk3-sach.js"></script>
     <script src="js/data-hsk4.js"></script>
     <script src="js/data-sentences.js"></script>
+    <script src="js/data-grammar.js"></script>
     <script src="js/data-reading.js"></script>
     <script src="js/storage.js?v=20261028_dict_v5"></script>
     <script src="js/app.js?v=20261028_dict_v5"></script>

@@ -19,6 +19,37 @@ window.cleanSearchQuery = cleanSearchQuery;
 const ProgressStore = (() => {
   const STORAGE_KEY = "hsk-progress-v2";
   const LEGACY_KEY = "hsk-progress-v1";
+  const HSK3_SACH_KEY = "progress_hsk_3_sach";
+
+  function normalizeLevelId(levelId) {
+    if (String(levelId) === "hsk3_sach") return "hsk3_sach";
+    return Number(levelId) || 1;
+  }
+
+  function normalizeLevelData(lvl) {
+    const base = emptyLevel();
+    if (!lvl || typeof lvl !== "object") return base;
+    base.mastered = lvl.mastered && typeof lvl.mastered === "object" ? { ...lvl.mastered } : {};
+    base.favorites = lvl.favorites && typeof lvl.favorites === "object" ? { ...lvl.favorites } : {};
+    base.quiz = lvl.quiz || { correct: 0, total: 0, lastScore: null };
+    base.sentence = lvl.sentence || { correct: 0, total: 0, lastScore: null };
+    base.listening = lvl.listening || { correct: 0, total: 0, lastScore: null };
+    base.reading =
+      lvl.reading && typeof lvl.reading === "object"
+        ? {
+            completed:
+              lvl.reading.completed && typeof lvl.reading.completed === "object"
+                ? { ...lvl.reading.completed }
+                : {},
+            count: Number(lvl.reading.count) || 0,
+          }
+        : { completed: {}, count: 0 };
+    if (typeof base.reading.count !== "number") {
+      base.reading.count = Object.keys(base.reading.completed).length;
+    }
+    base.typing = lvl.typing || { correct: 0, total: 0, lastScore: null };
+    return base;
+  }
 
   const emptyLevel = () => ({
     mastered: {},
@@ -44,15 +75,23 @@ const ProgressStore = (() => {
         }
       }
 
-      if (!raw) {
-        return { currentLevel: 1, levels: {} };
-      }
-
-      const parsed = JSON.parse(raw);
-      return {
-        currentLevel: Number(parsed.currentLevel) || 1,
+      const parsed = raw ? JSON.parse(raw) : {};
+      const state = {
+        currentLevel: String(parsed.currentLevel) === "hsk3_sach" ? "hsk3_sach" : Number(parsed.currentLevel) || 1,
         levels: parsed.levels && typeof parsed.levels === "object" ? parsed.levels : {},
       };
+
+      // Đọc tiến độ riêng của HSK 3 (Sách 492 từ) từ key độc lập
+      const sachRaw = localStorage.getItem(HSK3_SACH_KEY);
+      if (sachRaw) {
+        try {
+          state.levels["hsk3_sach"] = normalizeLevelData(JSON.parse(sachRaw));
+        } catch (e) {
+          console.warn("[ProgressStore] Lỗi đọc dữ liệu progress_hsk_3_sach:", e);
+        }
+      }
+
+      return state;
     } catch (err) {
       console.warn("[ProgressStore] Lỗi đọc dữ liệu localStorage:", err);
       return { currentLevel: 1, levels: {} };
@@ -62,7 +101,18 @@ const ProgressStore = (() => {
   // Ghi dữ liệu an toàn với try-catch (chống lỗi QuotaExceededError)
   function write(state) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const levelsCopy = { ...(state.levels || {}) };
+      if (levelsCopy["hsk3_sach"]) {
+        localStorage.setItem(HSK3_SACH_KEY, JSON.stringify(levelsCopy["hsk3_sach"]));
+        delete levelsCopy["hsk3_sach"];
+      }
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          currentLevel: state.currentLevel,
+          levels: levelsCopy,
+        })
+      );
     } catch (err) {
       console.error("[ProgressStore] Không thể lưu vào localStorage:", err);
     }
@@ -109,7 +159,7 @@ const ProgressStore = (() => {
 
     setCurrentLevel(levelId) {
       const state = read();
-      state.currentLevel = Number(levelId);
+      state.currentLevel = normalizeLevelId(levelId);
       write(state);
       emitChange("level-change", { levelId: state.currentLevel });
     },
@@ -303,7 +353,7 @@ const ProgressStore = (() => {
           return { success: false, error: "Tệp sao lưu thiếu cấu trúc dữ liệu các cấp độ (levels)." };
         }
         const cleanState = {
-          currentLevel: Number(stateData.currentLevel) || 1,
+          currentLevel: String(stateData.currentLevel) === "hsk3_sach" ? "hsk3_sach" : Number(stateData.currentLevel) || 1,
           levels: {},
         };
         for (const [lvlId, lvlData] of Object.entries(stateData.levels)) {

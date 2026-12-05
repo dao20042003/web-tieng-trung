@@ -46,6 +46,14 @@
 
     // Sentence building module state
     sentence: null,
+    sentenceGrammarFilter: null,
+
+    // Grammar system state
+    grammar: {
+      query: "",
+      partId: "all",
+      showComparisons: false,
+    },
 
     // Reading comprehension module state
     reading: null,
@@ -104,6 +112,7 @@
       quiz: document.getElementById("view-quiz"),
       listening: document.getElementById("view-listening"),
       sentence: document.getElementById("view-sentence"),
+      grammar: document.getElementById("view-grammar"),
       reading: document.getElementById("view-reading"),
       typing: document.getElementById("view-typing"),
     },
@@ -279,11 +288,11 @@
 
     appState.currentTab = targetTab;
 
-    // Ẩn thanh tìm kiếm trùng lặp ở góc trên bên phải khi vào từ điển
-    document.body.classList.toggle("is-dict-view", targetTab === "dict");
+    // Ẩn thanh tìm kiếm trùng lặp ở góc trên bên phải khi vào từ điển hoặc ngữ pháp
+    document.body.classList.toggle("is-dict-view", targetTab === "dict" || targetTab === "grammar");
     const topSearch = dom.topSearchBarContainer || document.getElementById("top-search-bar-container");
     if (topSearch) {
-      topSearch.classList.toggle("hidden", targetTab === "dict");
+      topSearch.classList.toggle("hidden", targetTab === "dict" || targetTab === "grammar");
     }
 
     // Chuyển đổi hiển thị các section container
@@ -330,6 +339,9 @@
         break;
       case "sentence":
         renderSentence();
+        break;
+      case "grammar":
+        renderGrammar();
         break;
       case "reading":
         renderReading();
@@ -394,7 +406,7 @@
   }
 
   function handleLevelChange(levelId) {
-    const nextLevel = Number(levelId);
+    const nextLevel = String(levelId) === "hsk3_sach" ? "hsk3_sach" : Number(levelId);
     if (nextLevel === appState.currentLevel) return;
 
     appState.currentLevel = nextLevel;
@@ -1013,7 +1025,7 @@
         <div class="max-w-xl mx-auto glass-card rounded-3xl p-6 sm:p-8 text-center relative overflow-hidden">
           <div class="seal hanzi text-2xl mx-auto mb-3">测</div>
           <h2 class="text-2xl font-bold">Hoàn thành Trắc nghiệm Hán tự!</h2>
-          <p class="text-xs text-paper/50 mt-1 uppercase tracking-wider">HSK ${appState.currentLevel} · ${quiz.items.length} câu hỏi</p>
+          <p class="text-xs text-paper/50 mt-1 uppercase tracking-wider">${getCurrentLevelInfo()?.name || `HSK ${appState.currentLevel}`} · ${quiz.items.length} câu hỏi</p>
 
           <div class="my-6 py-5 border-y border-white/10 flex justify-around items-center">
             <div>
@@ -1498,8 +1510,116 @@
   // ============================================================
   // 10. VIEW 6: SENTENCE (LUYỆN ĐẶT CÂU NGỮ PHÁP - MOBILE KEYBOARD SAFE)
   // ============================================================
-  function startSentenceModule() {
-    const pool = DataStore.getSentences({ level: appState.currentLevel });
+  function matchesGrammarTag(text, tag) {
+    if (!text || !tag) return false;
+    if (tag.includes("……") || tag.includes("...")) {
+      const parts = tag.split(/……|\.{3}/).filter(Boolean);
+      let pos = 0;
+      for (const p of parts) {
+        const found = text.indexOf(p, pos);
+        if (found === -1) return false;
+        pos = found + p.length;
+      }
+      return true;
+    }
+    return text.includes(tag);
+  }
+
+  function tokenizeExampleSentence(zh) {
+    const clean = (zh || "").replace(/[。？！.!?]+$/g, "").trim();
+    if (!clean) return [];
+    const tokens = [];
+    const clauses = clean.split(/[，,、；;]+/).map((c) => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      let i = 0;
+      while (i < clause.length) {
+        if (/\s/.test(clause[i])) {
+          i++;
+          continue;
+        }
+        // Nhóm các ký tự chữ số/chữ cái liên tiếp hoặc ghép 2 ký tự Hán cho tự nhiên
+        const remaining = clause.length - i;
+        const step = remaining >= 3 ? 2 : remaining === 2 ? 2 : 1;
+        tokens.push(clause.slice(i, i + step));
+        i += step;
+      }
+    }
+    return tokens;
+  }
+
+  function getSentencesForGrammar(grammarItem) {
+    if (!grammarItem) return [];
+    const allSentences = DataStore.getSentences();
+    const tags = grammarItem.grammarTags || [];
+    const matched = allSentences.filter((s) => {
+      const text = (s.correctOrder || []).join("");
+      return tags.some((tag) => matchesGrammarTag(text, tag));
+    });
+
+    const seenTexts = new Set(matched.map((s) => (s.correctOrder || []).join("")));
+    const extras = [];
+    (grammarItem.examples || []).forEach((ex, idx) => {
+      const norm = (ex.zh || "").replace(/[。？！.!?，,、\s]+/g, "");
+      const hasNorm = Array.from(seenTexts).some((t) => t.replace(/[。？！.!?，,、\s]+/g, "") === norm);
+      if (!hasNorm) {
+        const tokens = tokenizeExampleSentence(ex.zh);
+        if (tokens.length >= 2) {
+          extras.push({
+            id: `g_${grammarItem.id}_${idx}`,
+            level: appState.currentLevel,
+            pinyin: ex.pinyin,
+            vietnamese: ex.vi,
+            correctOrder: tokens,
+            grammarId: grammarItem.id,
+          });
+        }
+      }
+    });
+
+    const combined = [...matched, ...extras];
+    return combined;
+  }
+
+  function findMatchingGrammarsForSentence(q) {
+    if (typeof GRAMMAR_DATA === "undefined" || !q) return [];
+    if (q.grammarId) {
+      const exact = GRAMMAR_DATA.find((g) => g.id === q.grammarId);
+      if (exact) return [exact];
+    }
+    const text = (q.correctOrder || []).join("");
+    const scored = [];
+    for (const g of GRAMMAR_DATA) {
+      let bestScore = 0;
+      for (const tag of g.grammarTags || []) {
+        if (matchesGrammarTag(text, tag)) {
+          const score = (tag.includes("……") ? 10 : 0) + tag.length;
+          if (score > bestScore) bestScore = score;
+        }
+      }
+      if (bestScore > 0) {
+        scored.push({ g, score: bestScore });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 2).map((item) => item.g);
+  }
+
+  function startSentenceModule(grammarItem = undefined) {
+    if (grammarItem !== undefined) {
+      appState.sentenceGrammarFilter = grammarItem;
+    }
+
+    const activeGrammar = appState.sentenceGrammarFilter;
+    let pool = [];
+    if (activeGrammar) {
+      pool = getSentencesForGrammar(activeGrammar);
+    } else {
+      pool = DataStore.getSentences({ level: appState.currentLevel });
+      if (!pool.length && appState.currentLevel === "hsk3_sach") {
+        pool = DataStore.getSentences({ level: 3 });
+      }
+    }
+
     const count = Math.min(20, pool.length);
     const selected = shuffle(pool).slice(0, count);
 
@@ -1514,6 +1634,7 @@
       correctCount: 0,
       wrongList: [],
       done: false,
+      grammarTitle: activeGrammar ? activeGrammar.title : null,
     };
     loadSentenceQuestion();
   }
@@ -1537,50 +1658,132 @@
 
   function renderSentence() {
     dom.crumb.textContent = "Luyện tập ngữ pháp";
-    dom.pageTitle.textContent = `Luyện đặt câu ${getCurrentLevelInfo()?.name || "HSK"}`;
+    const activeGrammar = appState.sentenceGrammarFilter;
+    dom.pageTitle.textContent = activeGrammar
+      ? "Luyện đặt câu theo cấu trúc"
+      : `Luyện đặt câu ${getCurrentLevelInfo()?.name || "HSK"}`;
 
     if (!appState.sentence || !appState.sentence.questions.length) {
       startSentenceModule();
     }
     const test = appState.sentence;
 
+    const modeBannerHtml = activeGrammar
+      ? `
+        <div class="mb-4 p-3.5 rounded-2xl bg-violet-950/35 border border-violet-400/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="min-w-0">
+            <p class="text-[11px] uppercase tracking-wider text-violet-300 font-bold flex items-center gap-1.5">
+              <i data-lucide="library" class="w-3.5 h-3.5"></i> Đang luyện cấu trúc ngữ pháp
+            </p>
+            <p class="text-xs sm:text-sm font-semibold text-paper mt-0.5 truncate">${activeGrammar.title}</p>
+            <p class="text-[11px] text-gold/90 font-mono mt-0.5">${activeGrammar.formula}</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="btn-sentence-back-grammar" class="glass rounded-xl px-3 py-1.5 text-xs text-paper/80 hover:border-violet-400/50 transition">
+              Xem ngữ pháp
+            </button>
+            <button id="btn-sentence-random-mode" class="bg-white/10 hover:bg-white/15 border border-white/15 rounded-xl px-3 py-1.5 text-xs font-medium text-gold transition">
+              Đổi sang test ngẫu nhiên toàn bộ
+            </button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="mb-4 flex items-center justify-between gap-2 text-xs">
+          <span class="text-paper/50">Chế độ: <strong class="text-paper/80">Ngẫu nhiên ${getCurrentLevelInfo()?.name || "HSK"}</strong></span>
+          <button id="btn-sentence-open-grammar" class="glass rounded-xl px-3 py-1.5 text-xs text-violet-300 hover:border-violet-400/50 flex items-center gap-1.5 transition">
+            <i data-lucide="library" class="w-3.5 h-3.5"></i> Chọn theo cấu trúc Ngữ pháp
+          </button>
+        </div>
+      `;
+
     if (!test || !test.questions.length) {
-      dom.views.sentence.innerHTML = `<p class="text-paper/50">Không đủ câu hỏi mẫu cho cấp độ này.</p>`;
+      dom.views.sentence.innerHTML = `
+        <div class="max-w-2xl mx-auto">
+          ${modeBannerHtml}
+          <div class="glass-card rounded-3xl p-8 text-center">
+            <p class="text-paper/60">Không đủ câu hỏi mẫu cho bộ lọc hiện tại.</p>
+            ${
+              activeGrammar
+                ? `<button id="btn-sentence-fallback-random" class="mt-4 px-4 py-2 bg-vermillion rounded-xl text-xs font-semibold text-white">Đổi sang test ngẫu nhiên toàn bộ</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+      document.getElementById("btn-sentence-random-mode")?.addEventListener("click", () => {
+        startSentenceModule(null);
+        renderSentence();
+      });
+      document.getElementById("btn-sentence-fallback-random")?.addEventListener("click", () => {
+        startSentenceModule(null);
+        renderSentence();
+      });
+      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
+      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
       return;
     }
 
     if (test.done) {
       const pct = Math.round((test.correctCount / test.questions.length) * 100);
       dom.views.sentence.innerHTML = `
-        <div class="max-w-xl mx-auto glass-card rounded-3xl p-8 text-center">
-          <div class="seal hanzi text-2xl mx-auto mb-3">句</div>
-          <h2 class="text-2xl font-bold">Hoàn thành Luyện đặt câu!</h2>
-          <div class="my-6 py-5 border-y border-white/10 flex justify-around">
-            <div>
-              <p class="text-xs text-paper/50">Câu đúng</p>
-              <p class="text-3xl font-bold mt-1 text-emerald-400">${test.correctCount} / ${test.questions.length}</p>
+        <div class="max-w-xl mx-auto">
+          ${modeBannerHtml}
+          <div class="glass-card rounded-3xl p-8 text-center">
+            <div class="seal hanzi text-2xl mx-auto mb-3">句</div>
+            <h2 class="text-2xl font-bold">Hoàn thành Luyện đặt câu!</h2>
+            ${activeGrammar ? `<p class="text-xs text-violet-300 mt-1">${activeGrammar.title}</p>` : ""}
+            <div class="my-6 py-5 border-y border-white/10 flex justify-around">
+              <div>
+                <p class="text-xs text-paper/50">Câu đúng</p>
+                <p class="text-3xl font-bold mt-1 text-emerald-400">${test.correctCount} / ${test.questions.length}</p>
+              </div>
+              <div>
+                <p class="text-xs text-paper/50">Tỷ lệ chính xác</p>
+                <p class="text-3xl font-bold mt-1 text-gold">${pct}%</p>
+              </div>
             </div>
-            <div>
-              <p class="text-xs text-paper/50">Tỷ lệ chính xác</p>
-              <p class="text-3xl font-bold mt-1 text-gold">${pct}%</p>
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+              <button id="sentence-retry-btn" class="bg-vermillion text-white px-6 py-3 rounded-xl text-sm font-semibold">Làm bài luyện mới</button>
+              ${
+                activeGrammar
+                  ? `<button id="sentence-done-random-btn" class="glass px-5 py-3 rounded-xl text-sm text-paper/80 hover:border-gold/50">Test ngẫu nhiên toàn bộ</button>`
+                  : ""
+              }
             </div>
           </div>
-          <button id="sentence-retry-btn" class="bg-vermillion text-white px-6 py-3 rounded-xl text-sm font-semibold">Làm bài luyện mới</button>
         </div>
       `;
       document.getElementById("sentence-retry-btn")?.addEventListener("click", () => {
         startSentenceModule();
         renderSentence();
       });
+      document.getElementById("sentence-done-random-btn")?.addEventListener("click", () => {
+        startSentenceModule(null);
+        renderSentence();
+      });
+      document.getElementById("btn-sentence-random-mode")?.addEventListener("click", () => {
+        startSentenceModule(null);
+        renderSentence();
+      });
+      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
+      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
       return;
     }
 
     const q = test.questions[test.index];
     const progressPct = Math.round(((test.index) / test.questions.length) * 100);
+    const relatedGrammars =
+      test.checked && (test.isCorrect || test.revealed)
+        ? activeGrammar
+          ? [activeGrammar]
+          : findMatchingGrammarsForSentence(q)
+        : [];
 
     // Layout gọn gàng đẩy lên nửa trên với .mobile-safe-sentence
     dom.views.sentence.innerHTML = `
       <div class="max-w-2xl mx-auto mobile-safe-sentence">
+        ${modeBannerHtml}
         <div class="flex items-center justify-between text-xs text-paper/60 mb-2">
           <span class="font-medium text-gold">Câu ${test.index + 1} / ${test.questions.length}</span>
           <span>${test.correctCount} câu đúng</span>
@@ -1659,6 +1862,33 @@
               : ""
           }
 
+          ${
+            relatedGrammars.length
+              ? `<div class="mt-3 p-3.5 grammar-hint-box animate-fade-in">
+                  <p class="text-[11px] uppercase tracking-wider text-violet-300 font-bold flex items-center gap-1.5 mb-2">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Gợi ý cấu trúc ngữ pháp liên quan
+                  </p>
+                  <div class="space-y-2">
+                    ${relatedGrammars
+                      .map(
+                        (g) => `
+                      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-black/20 rounded-xl p-2.5 border border-white/5">
+                        <div class="min-w-0">
+                          <p class="text-xs font-semibold text-paper">${g.title}</p>
+                          <p class="text-[11px] text-gold font-mono mt-0.5">${g.formula}</p>
+                        </div>
+                        <button data-jump-grammar="${g.id}" class="shrink-0 text-[11px] text-violet-300 hover:text-white bg-violet-500/20 hover:bg-violet-500/35 px-2.5 py-1.5 rounded-lg transition">
+                          Xem chi tiết →
+                        </button>
+                      </div>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                </div>`
+              : ""
+          }
+
           <!-- Word Bank -->
           <p class="text-xs text-paper/50 mt-5 mb-2">Kho từ vựng (nhấn để chọn):</p>
           <div class="flex flex-wrap gap-2 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 min-h-[64px]">
@@ -1692,6 +1922,26 @@
         </div>
       </div>
     `;
+
+    document.getElementById("btn-sentence-random-mode")?.addEventListener("click", () => {
+      startSentenceModule(null);
+      renderSentence();
+    });
+    document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
+    document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
+
+    dom.views.sentence.querySelectorAll("[data-jump-grammar]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gId = Number(btn.dataset.jumpGrammar);
+        const found = typeof GRAMMAR_DATA !== "undefined" ? GRAMMAR_DATA.find((x) => x.id === gId) : null;
+        if (found) {
+          appState.grammar.showComparisons = false;
+          appState.grammar.partId = found.partId || "all";
+          appState.grammar.query = found.title;
+        }
+        switchTab("grammar");
+      });
+    });
 
     document.getElementById("sentence-tts-btn")?.addEventListener("click", () => {
       speakChinese(q.correctOrder.join(""));
@@ -1767,6 +2017,281 @@
         loadSentenceQuestion();
         renderSentence();
       }
+    });
+  }
+
+  // ============================================================
+  // 10B. VIEW: GRAMMAR (HỆ THỐNG NGỮ PHÁP 70 CẤU TRÚC & SO SÁNH)
+  // ============================================================
+  function renderGrammar() {
+    dom.crumb.textContent = "Hệ thống Ngữ pháp HSK 3.0";
+    dom.pageTitle.textContent = "70 Cấu trúc Ngữ pháp & Bảng so sánh";
+
+    if (typeof GRAMMAR_DATA === "undefined") {
+      dom.views.grammar.innerHTML = `<p class="text-paper/50">Chưa nạp dữ liệu ngữ pháp.</p>`;
+      return;
+    }
+
+    const gState = appState.grammar;
+    const parts = typeof GRAMMAR_PARTS !== "undefined" ? GRAMMAR_PARTS : [];
+    const comparisons = typeof GRAMMAR_COMPARISONS !== "undefined" ? GRAMMAR_COMPARISONS : [];
+
+    dom.views.grammar.innerHTML = `
+      <div class="space-y-5">
+        <!-- Search & Mode Switcher -->
+        <div class="glass-card rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+          <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-paper/40"></i>
+              <input
+                id="grammar-search-input"
+                type="search"
+                value="${(gState.query || "").replace(/"/g, "&quot;")}"
+                placeholder="Tìm cấu trúc ngữ pháp (VD: 比, 把, 如果, pinyin, nghĩa tiếng Việt...)"
+                class="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-9 py-2.5 text-sm text-paper outline-none focus:border-gold/60 focus:bg-white/[0.08] transition placeholder:text-paper/40"
+              />
+              <button id="grammar-search-clear" class="${gState.query ? "" : "hidden"} absolute right-3 top-2.5 text-paper/40 hover:text-paper p-0.5" title="Xóa tìm kiếm">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <button id="grammar-toggle-compare" class="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 border transition ${
+              gState.showComparisons
+                ? "bg-violet-500/25 border-violet-400/60 text-violet-200 shadow-sm"
+                : "glass border-white/15 text-paper/80 hover:border-violet-400/40"
+            }">
+              <i data-lucide="git-compare" class="w-4 h-4 text-violet-400"></i>
+              <span>Bảng so sánh dễ nhầm (${comparisons.length})</span>
+            </button>
+          </div>
+
+          <!-- Part Filter Pills -->
+          <div class="${gState.showComparisons ? "hidden" : "flex"} items-center gap-1.5 flex-wrap">
+            <button data-grammar-part="all" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
+              gState.partId === "all" ? "is-active" : ""
+            }">
+              Tất cả (${GRAMMAR_DATA.length})
+            </button>
+            ${parts
+              .map(
+                (p) => `
+                <button data-grammar-part="${p.id}" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
+                  gState.partId === p.id ? "is-active" : ""
+                }" title="${p.name}">
+                  ${p.short}
+                </button>
+              `
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <!-- Results Container -->
+        <div id="grammar-results-container"></div>
+      </div>
+    `;
+
+    const renderGrammarContent = () => {
+      const container = document.getElementById("grammar-results-container");
+      if (!container) return;
+
+      if (gState.showComparisons) {
+        const q = (gState.query || "").trim().toLowerCase();
+        const filteredCmp = q
+          ? comparisons.filter(
+              (c) =>
+                c.pair.toLowerCase().includes(q) ||
+                c.itemA.label.toLowerCase().includes(q) ||
+                c.itemA.desc.toLowerCase().includes(q) ||
+                c.itemA.example.toLowerCase().includes(q) ||
+                c.itemB.label.toLowerCase().includes(q) ||
+                c.itemB.desc.toLowerCase().includes(q) ||
+                c.itemB.example.toLowerCase().includes(q)
+            )
+          : comparisons;
+
+        if (!filteredCmp.length) {
+          container.innerHTML = `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cặp so sánh phù hợp.</div>`;
+          return;
+        }
+
+        container.innerHTML = `
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-sm sm:text-base font-bold text-violet-300 flex items-center gap-2">
+              <i data-lucide="git-compare" class="w-4 h-4"></i> Phần 11: Bảng so sánh các cấu trúc dễ nhầm
+            </h3>
+            <span class="text-xs text-paper/40">${filteredCmp.length} cặp so sánh</span>
+          </div>
+          <div class="grid md:grid-cols-2 gap-4">
+            ${filteredCmp
+              .map(
+                (c) => `
+              <article class="grammar-comparison-card flex flex-col gap-3">
+                <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+                  <h4 class="hanzi text-base sm:text-lg font-bold text-gold">${c.pair}</h4>
+                </div>
+                <div class="grid sm:grid-cols-2 gap-3">
+                  <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+                    <p class="hanzi text-sm font-bold text-emerald-300">${c.itemA.label}</p>
+                    <p class="text-xs text-paper/80 mt-1 leading-relaxed">${c.itemA.desc}</p>
+                    <div class="mt-2 pt-2 border-t border-white/5 flex items-start justify-between gap-2">
+                      <p class="hanzi text-xs text-paper/90">${c.itemA.example}</p>
+                      <button data-speak-text="${c.itemA.example.replace(/"/g, "&quot;")}" class="shrink-0 p-1 rounded-lg hover:bg-white/10 text-gold" title="Nghe ví dụ">
+                        <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+                    <p class="hanzi text-sm font-bold text-sky-300">${c.itemB.label}</p>
+                    <p class="text-xs text-paper/80 mt-1 leading-relaxed">${c.itemB.desc}</p>
+                    <div class="mt-2 pt-2 border-t border-white/5 flex items-start justify-between gap-2">
+                      <p class="hanzi text-xs text-paper/90">${c.itemB.example}</p>
+                      <button data-speak-text="${c.itemB.example.replace(/"/g, "&quot;")}" class="shrink-0 p-1 rounded-lg hover:bg-white/10 text-gold" title="Nghe ví dụ">
+                        <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            `
+              )
+              .join("")}
+          </div>
+        `;
+      } else {
+        const q = (gState.query || "").trim().toLowerCase();
+        const filtered = GRAMMAR_DATA.filter((g) => {
+          if (gState.partId !== "all" && g.partId !== gState.partId) return false;
+          if (!q) return true;
+          const inExamples = (g.examples || []).some(
+            (ex) =>
+              ex.zh.toLowerCase().includes(q) ||
+              ex.pinyin.toLowerCase().includes(q) ||
+              ex.vi.toLowerCase().includes(q)
+          );
+          return (
+            g.title.toLowerCase().includes(q) ||
+            g.meaning.toLowerCase().includes(q) ||
+            g.formula.toLowerCase().includes(q) ||
+            g.note.toLowerCase().includes(q) ||
+            g.part.toLowerCase().includes(q) ||
+            inExamples
+          );
+        });
+
+        if (!filtered.length) {
+          container.innerHTML = `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cấu trúc ngữ pháp nào phù hợp với "${gState.query}".</div>`;
+          return;
+        }
+
+        container.innerHTML = `
+          <div class="mb-3 flex items-center justify-between text-xs text-paper/50">
+            <span>Hiển thị <strong class="text-gold">${filtered.length}</strong> / ${GRAMMAR_DATA.length} cấu trúc ngữ pháp</span>
+          </div>
+          <div class="grid lg:grid-cols-2 gap-4">
+            ${filtered
+              .map(
+                (g) => `
+              <article class="glass-card p-5 flex flex-col justify-between gap-4">
+                <div class="space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <span class="text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-paper/60">${g.part}</span>
+                  </div>
+                  <h3 class="text-base sm:text-lg font-bold text-paper leading-snug">${g.title}</h3>
+                  <p class="text-xs sm:text-sm text-paper/75">${g.meaning}</p>
+
+                  <div class="grammar-formula-box">
+                    <p class="text-[10px] uppercase tracking-wider text-gold/80 font-bold mb-1">Công thức</p>
+                    <p class="hanzi text-sm sm:text-base font-semibold text-gold">${g.formula}</p>
+                  </div>
+
+                  <p class="text-xs text-paper/65 leading-relaxed">
+                    <strong class="text-amber-300">Lưu ý:</strong> ${g.note}
+                  </p>
+
+                  <div class="space-y-2 pt-1">
+                    ${(g.examples || [])
+                      .map(
+                        (ex) => `
+                      <div class="grammar-example-row flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                          <p class="hanzi text-sm sm:text-base font-medium text-paper">${ex.zh}</p>
+                          <p class="text-xs text-gold/80 mt-0.5 font-mono">${ex.pinyin}</p>
+                          <p class="text-xs text-paper/65 mt-0.5">${ex.vi}</p>
+                        </div>
+                        <button data-speak-text="${ex.zh.replace(/"/g, "&quot;")}" class="shrink-0 p-2 rounded-xl bg-white/5 hover:bg-gold/20 text-gold transition" title="Nghe phát âm">
+                          <i data-lucide="volume-2" class="w-4 h-4"></i>
+                        </button>
+                      </div>
+                    `
+                      )
+                      .join("")}
+                  </div>
+                </div>
+
+                <div class="pt-3 border-t border-white/10 flex items-center justify-end">
+                  <button data-practice-grammar="${g.id}" class="bg-vermillion/90 hover:bg-vermillion text-white rounded-xl px-4 py-2 text-xs font-semibold flex items-center gap-1.5 transition shadow-md">
+                    <span>Luyện đặt câu mẫu này</span>
+                    <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </article>
+            `
+              )
+              .join("")}
+          </div>
+        `;
+      }
+
+      container.querySelectorAll("[data-speak-text]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          speakChinese(btn.dataset.speakText);
+        });
+      });
+
+      container.querySelectorAll("[data-practice-grammar]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const gId = Number(btn.dataset.practiceGrammar);
+          const item = GRAMMAR_DATA.find((x) => x.id === gId);
+          if (item) {
+            startSentenceModule(item);
+            switchTab("sentence");
+          }
+        });
+      });
+
+      refreshIcons();
+    };
+
+    renderGrammarContent();
+
+    const searchInput = document.getElementById("grammar-search-input");
+    const clearBtn = document.getElementById("grammar-search-clear");
+    searchInput?.addEventListener("input", () => {
+      gState.query = searchInput.value;
+      clearBtn?.classList.toggle("hidden", !gState.query);
+      renderGrammarContent();
+    });
+
+    clearBtn?.addEventListener("click", () => {
+      gState.query = "";
+      if (searchInput) searchInput.value = "";
+      clearBtn.classList.add("hidden");
+      renderGrammarContent();
+      searchInput?.focus();
+    });
+
+    document.getElementById("grammar-toggle-compare")?.addEventListener("click", () => {
+      gState.showComparisons = !gState.showComparisons;
+      renderGrammar();
+    });
+
+    dom.views.grammar.querySelectorAll("[data-grammar-part]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        gState.partId = btn.dataset.grammarPart;
+        gState.showComparisons = false;
+        renderGrammar();
+      });
     });
   }
 
@@ -2461,7 +2986,7 @@
   // ============================================================
   function renderArcadeLobby() {
     const t = appState.typing;
-    const isAllLevels = t.selectedLevels.length >= 4;
+    const isAllLevels = t.selectedLevels.length >= 5;
 
     dom.views.typing.innerHTML = `
       <div class="arcade-container flex flex-col justify-between p-4 sm:p-6 md:p-8 animate-fade-in relative">
@@ -2490,13 +3015,13 @@
             <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${isAllLevels ? "is-active" : ""}" data-lobby-level="all">
               Tất cả HSK
             </button>
-            ${[1, 2, 3, 4]
+            ${[1, 2, 3, "hsk3_sach", 4]
               .map(
                 (lvl) => `
                 <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${
                   t.selectedLevels.includes(lvl) && !isAllLevels ? "is-active" : ""
                 }" data-lobby-level="${lvl}">
-                  HSK ${lvl}
+                  ${lvl === "hsk3_sach" ? "HSK 3 Sách" : `HSK ${lvl}`}
                 </button>
               `
               )
@@ -2595,9 +3120,9 @@
       btn.addEventListener("click", () => {
         const lvl = btn.dataset.lobbyLevel;
         if (lvl === "all") {
-          t.selectedLevels = [1, 2, 3, 4];
+          t.selectedLevels = [1, 2, 3, "hsk3_sach", 4];
         } else {
-          t.selectedLevels = [Number(lvl)];
+          t.selectedLevels = [lvl === "hsk3_sach" ? "hsk3_sach" : Number(lvl)];
         }
         renderArcadeLobby();
       });

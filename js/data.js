@@ -2,6 +2,7 @@ const HSK_LEVELS = [
   { id: 1, name: "HSK 1 (3.0)", totalWords: 318, enabled: true },
   { id: 2, name: "HSK 2 (3.0)", totalWords: 205, enabled: true },
   { id: 3, name: "HSK 3 (3.0)", totalWords: 973, enabled: true },
+  { id: "hsk3_sach", name: "HSK 3 (Sách 492 từ)", totalWords: 492, enabled: true },
   { id: 4, name: "HSK 4 (3.0)", totalWords: 1000, enabled: true },
 ];
 
@@ -508,16 +509,25 @@ const DataStore = {
     this._sentenceIndexedLen = SENTENCE_DATA.length;
   },
 
+  _normalizeLevelId(levelId) {
+    if (levelId == null) return null;
+    if (String(levelId) === "hsk3_sach") return "hsk3_sach";
+    const num = Number(levelId);
+    return Number.isNaN(num) ? levelId : num;
+  },
+
   getEnabledLevels() {
     return HSK_LEVELS.filter((level) => level.enabled);
   },
 
   getLevel(id) {
-    return HSK_LEVELS.find((level) => level.id === Number(id)) || null;
+    const target = this._normalizeLevelId(id);
+    return HSK_LEVELS.find((level) => level.id === target) || null;
   },
 
   getTopicsByLevel(levelId) {
-    return TOPICS.filter((topic) => topic.level === Number(levelId));
+    const target = this._normalizeLevelId(levelId);
+    return TOPICS.filter((topic) => topic.level === target);
   },
 
   getTopic(topicId) {
@@ -527,25 +537,26 @@ const DataStore = {
   getVocab({ level, topicId, search } = {}) {
     this._ensureVocabIndex();
     const query = (search || "").trim().toLowerCase();
+    const normalizedLevel = this._normalizeLevelId(level);
 
     // Xác định nguồn mảng cơ sở nhanh nhất
     let baseList = null;
     if (topicId && topicId !== "all") {
       baseList = this._vocabByTopic.get(topicId) || [];
-    } else if (level != null) {
-      baseList = this._vocabByLevel.get(Number(level)) || [];
+    } else if (normalizedLevel != null) {
+      baseList = this._vocabByLevel.get(normalizedLevel) || [];
     } else {
       baseList = VOCAB_DATA;
     }
 
     // Nếu không cần lọc thêm điều kiện nào
-    if (!query && (topicId === "all" || !topicId) && level == null) {
+    if (!query && (topicId === "all" || !topicId) && normalizedLevel == null) {
       return baseList;
     }
 
     const trimmedSearch = (search || "").trim();
     return baseList.filter((word) => {
-      if (level != null && word.level !== Number(level)) return false;
+      if (normalizedLevel != null && word.level !== normalizedLevel) return false;
       if (topicId && topicId !== "all" && word.topicId !== topicId) return false;
       if (!query) return true;
       return (
@@ -564,7 +575,7 @@ const DataStore = {
   getSentences({ level } = {}) {
     this._ensureSentenceIndex();
     if (level == null) return SENTENCE_DATA;
-    return this._sentencesByLevel.get(Number(level)) || [];
+    return this._sentencesByLevel.get(this._normalizeLevelId(level)) || [];
   },
 
   getSentenceById(id) {
@@ -582,8 +593,9 @@ const DataStore = {
 
   getReadings({ level, type } = {}) {
     if (typeof READING_DATA === "undefined") return [];
+    const normalizedLevel = this._normalizeLevelId(level);
     return READING_DATA.filter((r) => {
-      if (level != null && r.level !== Number(level)) return false;
+      if (normalizedLevel != null && r.level !== normalizedLevel) return false;
       if (type && type !== "all" && r.type !== type) return false;
       return true;
     });
