@@ -1719,8 +1719,8 @@
         startSentenceModule(null);
         renderSentence();
       });
-      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
-      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
+      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchView("grammar"));
+      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchView("grammar"));
       return;
     }
 
@@ -1766,8 +1766,8 @@
         startSentenceModule(null);
         renderSentence();
       });
-      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
-      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
+      document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchView("grammar"));
+      document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchView("grammar"));
       return;
     }
 
@@ -1927,8 +1927,8 @@
       startSentenceModule(null);
       renderSentence();
     });
-    document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchTab("grammar"));
-    document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchTab("grammar"));
+    document.getElementById("btn-sentence-back-grammar")?.addEventListener("click", () => switchView("grammar"));
+    document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchView("grammar"));
 
     dom.views.sentence.querySelectorAll("[data-jump-grammar]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1939,7 +1939,7 @@
           appState.grammar.partId = found.partId || "all";
           appState.grammar.query = found.title;
         }
-        switchTab("grammar");
+        switchView("grammar");
       });
     });
 
@@ -2255,7 +2255,7 @@
           const item = GRAMMAR_DATA.find((x) => x.id === gId);
           if (item) {
             startSentenceModule(item);
-            switchTab("sentence");
+            switchView("sentence");
           }
         });
       });
@@ -3021,7 +3021,7 @@
                 <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${
                   t.selectedLevels.includes(lvl) && !isAllLevels ? "is-active" : ""
                 }" data-lobby-level="${lvl}">
-                  ${lvl === "hsk3_sach" ? "HSK 3 Sách" : `HSK ${lvl}`}
+                  ${lvl === "hsk3_sach" ? "HSK 3.1" : `HSK ${lvl}`}
                 </button>
               `
               )
