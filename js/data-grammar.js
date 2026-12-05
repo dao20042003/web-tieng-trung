@@ -396,7 +396,8 @@ const GRAMMAR_DATA = [
   {
     id: 28,
     partId: "part5",
-    part: "Phần 5: Câu chữ 被 (Câu bị động)",
+    part: "Phần 5: Câu chữ 把, 被 & Sai khiến",
+    title: "28. Câu chữ 被 (Câu bị động)",
     meaning: "Chủ ngữ chịu tác động của hành động (bị / được)",
     formula: "S (Chịu tác động) + 被 + (Tác nhân) + V + Thành phần khác",
     note: "Tác nhân sau 被 có thể lược bỏ nếu không cần nêu rõ. Phủ định và động từ năng nguyện đứng TRƯỚC 被.",

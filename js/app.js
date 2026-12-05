@@ -2165,16 +2165,16 @@
           if (!q) return true;
           const inExamples = (g.examples || []).some(
             (ex) =>
-              ex.zh.toLowerCase().includes(q) ||
-              ex.pinyin.toLowerCase().includes(q) ||
-              ex.vi.toLowerCase().includes(q)
+              (ex.zh || "").toLowerCase().includes(q) ||
+              (ex.pinyin || "").toLowerCase().includes(q) ||
+              (ex.vi || "").toLowerCase().includes(q)
           );
           return (
-            g.title.toLowerCase().includes(q) ||
-            g.meaning.toLowerCase().includes(q) ||
-            g.formula.toLowerCase().includes(q) ||
-            g.note.toLowerCase().includes(q) ||
-            g.part.toLowerCase().includes(q) ||
+            (g.title || "").toLowerCase().includes(q) ||
+            (g.meaning || "").toLowerCase().includes(q) ||
+            (g.formula || "").toLowerCase().includes(q) ||
+            (g.note || "").toLowerCase().includes(q) ||
+            (g.part || "").toLowerCase().includes(q) ||
             inExamples
           );
         });
