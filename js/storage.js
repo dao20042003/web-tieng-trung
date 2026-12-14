@@ -20,6 +20,7 @@ const ProgressStore = (() => {
   const STORAGE_KEY = "hsk-progress-v2";
   const LEGACY_KEY = "hsk-progress-v1";
   const HSK3_SACH_KEY = "progress_hsk_3_sach";
+  const HSK4_KEY = "progress_hsk_4";
 
   function normalizeLevelId(levelId) {
     if (String(levelId) === "hsk3_sach") return "hsk3_sach";
@@ -91,6 +92,16 @@ const ProgressStore = (() => {
         }
       }
 
+      // Đọc tiến độ riêng của HSK 4 từ key độc lập (progress_hsk_4)
+      const hsk4Raw = localStorage.getItem(HSK4_KEY);
+      if (hsk4Raw) {
+        try {
+          state.levels["4"] = normalizeLevelData(JSON.parse(hsk4Raw));
+        } catch (e) {
+          console.warn("[ProgressStore] Lỗi đọc dữ liệu progress_hsk_4:", e);
+        }
+      }
+
       return state;
     } catch (err) {
       console.warn("[ProgressStore] Lỗi đọc dữ liệu localStorage:", err);
@@ -105,6 +116,10 @@ const ProgressStore = (() => {
       if (levelsCopy["hsk3_sach"]) {
         localStorage.setItem(HSK3_SACH_KEY, JSON.stringify(levelsCopy["hsk3_sach"]));
         delete levelsCopy["hsk3_sach"];
+      }
+      if (levelsCopy["4"]) {
+        localStorage.setItem(HSK4_KEY, JSON.stringify(levelsCopy["4"]));
+        delete levelsCopy["4"];
       }
       localStorage.setItem(
         STORAGE_KEY,

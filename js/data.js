@@ -3,7 +3,7 @@ const HSK_LEVELS = [
   { id: 2, name: "HSK 2 (3.0)", totalWords: 205, enabled: true },
   { id: 3, name: "HSK 3 (3.0)", totalWords: 973, enabled: true },
   { id: "hsk3_sach", name: "HSK 3.1 (3.0)", totalWords: 492, enabled: true },
-  { id: 4, name: "HSK 4 (3.0)", totalWords: 1000, enabled: true },
+  { id: 4, name: "HSK 4 (3.0)", totalWords: 117, enabled: true },
 ];
 
 const TOPICS = [
@@ -452,6 +452,10 @@ const DataStore = {
   _sentencesByLevel: new Map(),
   _sentencesById: new Map(),
   _sentenceIndexedLen: -1,
+
+  invalidateVocabIndex() {
+    this._vocabIndexedLen = -1;
+  },
 
   _ensureVocabIndex() {
     if (typeof VOCAB_DATA === "undefined") return;

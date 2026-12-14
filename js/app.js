@@ -29,6 +29,9 @@
       chunkSize: 45,
       renderedCount: 45,
       cachedWords: [],
+      subMode: "vocab", // vocab | passages
+      passageShowPinyin: true,
+      passageShowVi: true,
     },
 
     // Flashcard state
@@ -433,19 +436,22 @@
     closeMobileDrawer();
   }
 
-  // Component dropdown chọn chủ đề có thể tái sử dụng
+  // Component dropdown chọn chủ đề / bài học có thể tái sử dụng
   function createTopicSelectHtml(extraClass = "") {
     const topics = getLevelTopics();
-    const options = [`<option value="all">Tất cả chủ đề</option>`]
+    const isHsk4 = appState.currentLevel === 4;
+    const allLabel = isHsk4 ? "Tất cả bài HSK 4" : "Tất cả chủ đề";
+    const options = [`<option value="all">${allLabel}</option>`]
       .concat(
-        topics.map(
-          (t) => `<option value="${t.id}" ${t.id === appState.selectedTopic ? "selected" : ""}>${t.name} (${t.cn})</option>`
-        )
+        topics.map((t) => {
+          const label = isHsk4 ? t.name : `${t.name} (${t.cn})`;
+          return `<option value="${t.id}" ${t.id === appState.selectedTopic ? "selected" : ""}>${label}</option>`;
+        })
       )
       .join("");
 
     return `
-      <select class="topic-dropdown bg-ink border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60 transition ${extraClass}" aria-label="Lọc theo chủ đề">
+      <select class="topic-dropdown bg-ink border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60 transition ${extraClass}" aria-label="${isHsk4 ? "Lọc theo bài học" : "Lọc theo chủ đề"}">
         ${options}
       </select>
     `;
@@ -456,8 +462,9 @@
   // ============================================================
   function renderHome() {
     const lvl = getCurrentLevelInfo();
+    const isHsk4 = appState.currentLevel === 4;
     dom.crumb.textContent = lvl ? lvl.name : "HSK";
-    dom.pageTitle.textContent = "Chọn chủ đề để học";
+    dom.pageTitle.textContent = isHsk4 ? "Chọn bài học HSK 4" : "Chọn chủ đề để học";
 
     const allWords = DataStore.getVocab({ level: appState.currentLevel });
     const masteredAll = ProgressStore.countMastered(appState.currentLevel, allWords);
@@ -468,7 +475,19 @@
     const typeStats = ProgressStore.getTypingStats(appState.currentLevel);
     const topics = getLevelTopics();
 
+    const hsk4ActionBar = isHsk4
+      ? `<div class="flex flex-wrap items-center justify-between gap-3 mb-5 p-3.5 rounded-2xl bg-gold/10 border border-gold/25">
+          <div class="text-xs sm:text-sm text-paper/80">
+            <span class="font-semibold text-gold">HSK 4 theo bài học</span> · Dữ liệu mở hỗ trợ thêm bài & từ mới mỗi ngày.
+          </div>
+          <button id="btn-hsk4-quick-add" class="bg-gold hover:bg-amber-400 text-ink font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow">
+            <i data-lucide="plus" class="w-4 h-4"></i> Nhập dữ liệu mới
+          </button>
+        </div>`
+      : "";
+
     dom.views.home.innerHTML = `
+      ${hsk4ActionBar}
       <!-- Stat KPI Cards -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
         <div data-jump="study" class="glass-card p-3.5 sm:p-4 cursor-pointer hover:border-gold/50 transition flex flex-col justify-between">
@@ -522,10 +541,17 @@
                   <p class="text-[11px] text-paper/40 mt-1.5">${done}/${list.length} đã thuộc (${pct}%)</p>
                 </div>
 
-                <div class="flex gap-2 mt-5 pt-3 border-t border-white/5">
+                <div class="flex flex-wrap gap-2 mt-5 pt-3 border-t border-white/5">
                   <button data-action="open-study" data-topic="${topic.id}" class="flex-1 bg-vermillion/90 hover:bg-vermillion text-white rounded-xl py-2 text-xs font-semibold transition">
                     Học từ
                   </button>
+                  ${
+                    topic.hasPassages
+                      ? `<button data-action="open-passages" data-topic="${topic.id}" class="px-3 glass rounded-xl border-amber-400/30 hover:border-amber-400 text-amber-300 text-xs font-medium transition flex items-center gap-1" title="Bài khóa & Đáp án">
+                          <i data-lucide="book-open-check" class="w-3.5 h-3.5"></i> Bài khóa
+                        </button>`
+                      : ""
+                  }
                   <button data-action="open-flash" data-topic="${topic.id}" class="px-3 glass rounded-xl hover:border-gold/40 text-paper/80 transition" title="Flashcard">
                     <i data-lucide="layers" class="w-4 h-4"></i>
                   </button>
@@ -563,6 +589,10 @@
         appState.selectedTopic = topicId;
 
         if (action === "open-study") {
+          appState.study.subMode = "vocab";
+          switchView("study");
+        } else if (action === "open-passages") {
+          appState.study.subMode = "passages";
           switchView("study");
         } else if (action === "open-flash") {
           appState.flash.index = 0;
@@ -577,6 +607,11 @@
         }
       }
     };
+
+    const quickAddBtn = document.getElementById("btn-hsk4-quick-add");
+    if (quickAddBtn) {
+      quickAddBtn.onclick = () => openHsk4QuickAddModal();
+    }
   }
 
   // ============================================================
@@ -585,7 +620,13 @@
   function renderStudy() {
     dom.crumb.textContent = "Học từ vựng";
     const topic = DataStore.getTopic(appState.selectedTopic);
-    dom.pageTitle.textContent = topic ? `${topic.name} (${topic.cn})` : "Toàn bộ danh sách từ vựng";
+    const isHsk4 = appState.currentLevel === 4;
+    dom.pageTitle.textContent = topic ? (isHsk4 ? topic.name : `${topic.name} (${topic.cn})`) : isHsk4 ? "Tất cả bài HSK 4" : "Toàn bộ danh sách từ vựng";
+
+    const passages = isHsk4 && typeof HSK4Store !== "undefined" ? HSK4Store.getPassages(appState.selectedTopic) : [];
+    if (!passages.length && appState.study.subMode === "passages") {
+      appState.study.subMode = "vocab";
+    }
 
     const allFiltered = getFilteredWords();
     appState.study.cachedWords = allFiltered;
@@ -598,37 +639,73 @@
     const currentCount = Math.min(appState.study.renderedCount, allFiltered.length);
     const visibleChunk = allFiltered.slice(0, currentCount);
 
+    const subModeTabsHtml =
+      passages.length > 0
+        ? `<div class="flex rounded-xl glass p-0.5 border border-white/10 text-xs">
+            <button data-study-submode="vocab" class="px-3 py-1.5 rounded-lg transition ${
+              appState.study.subMode === "vocab" ? "bg-vermillion text-white font-semibold shadow-sm" : "text-paper/60 hover:text-paper"
+            }">Từ vựng (${allFiltered.length})</button>
+            <button data-study-submode="passages" class="px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${
+              appState.study.subMode === "passages" ? "bg-amber-500 text-ink font-bold shadow-sm" : "text-amber-300/80 hover:text-amber-200"
+            }"><i data-lucide="book-open-check" class="w-3.5 h-3.5"></i> Bài khóa & Đáp án (${passages.length})</button>
+          </div>`
+        : "";
+
+    const quickAddBtnHtml = isHsk4
+      ? `<button id="study-btn-hsk4-add" class="bg-gold/90 hover:bg-gold text-ink font-bold text-xs px-3 py-2 rounded-xl flex items-center gap-1 transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i> Nhập dữ liệu mới
+        </button>`
+      : "";
+
     dom.views.study.innerHTML = `
       <!-- Toolbar Filters -->
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div class="flex flex-wrap items-center gap-2">
           ${createTopicSelectHtml()}
-          <select id="study-status-select" class="bg-ink border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60 transition" aria-label="Lọc trạng thái">
-            <option value="all" ${appState.filterStatus === "all" ? "selected" : ""}>Tất cả từ</option>
-            <option value="learning" ${appState.filterStatus === "learning" ? "selected" : ""}>Chưa thuộc</option>
-            <option value="mastered" ${appState.filterStatus === "mastered" ? "selected" : ""}>Đã thuộc</option>
-          </select>
+          ${
+            appState.study.subMode === "vocab"
+              ? `<select id="study-status-select" class="bg-ink border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60 transition" aria-label="Lọc trạng thái">
+                  <option value="all" ${appState.filterStatus === "all" ? "selected" : ""}>Tất cả từ</option>
+                  <option value="learning" ${appState.filterStatus === "learning" ? "selected" : ""}>Chưa thuộc</option>
+                  <option value="mastered" ${appState.filterStatus === "mastered" ? "selected" : ""}>Đã thuộc</option>
+                </select>`
+              : ""
+          }
+          ${subModeTabsHtml}
         </div>
 
-        <div class="text-xs text-paper/50 font-medium">
-          Hiển thị <span class="text-gold font-bold">${visibleChunk.length}</span> / ${allFiltered.length} từ
+        <div class="flex items-center gap-2.5">
+          ${quickAddBtnHtml}
+          <div class="text-xs text-paper/50 font-medium">
+            ${
+              appState.study.subMode === "passages"
+                ? `<span class="text-amber-300 font-bold">${passages.length}</span> bài khóa`
+                : `Hiển thị <span class="text-gold font-bold">${visibleChunk.length}</span> / ${allFiltered.length} từ`
+            }
+          </div>
         </div>
       </div>
 
-      <!-- Word Cards List Container -->
-      <div id="study-vocab-container" class="grid gap-2.5">
-        <!-- DocumentFragment items injected below -->
-      </div>
-
-      <!-- Load More Button -->
       ${
-        currentCount < allFiltered.length
-          ? `<div class="mt-6 text-center">
-              <button id="btn-load-more-words" class="glass-card hover:border-gold/60 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-gold inline-flex items-center gap-2 transition shadow-lg">
-                <i data-lucide="chevron-down" class="w-4 h-4"></i> Tải thêm ${Math.min(appState.study.chunkSize, allFiltered.length - currentCount)} từ nữa...
-              </button>
-            </div>`
-          : ""
+        appState.study.subMode === "passages"
+          ? renderStudyPassagesHtml(passages)
+          : `
+            <!-- Word Cards List Container -->
+            <div id="study-vocab-container" class="grid gap-2.5">
+              <!-- DocumentFragment items injected below -->
+            </div>
+
+            <!-- Load More Button -->
+            ${
+              currentCount < allFiltered.length
+                ? `<div class="mt-6 text-center">
+                    <button id="btn-load-more-words" class="glass-card hover:border-gold/60 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-gold inline-flex items-center gap-2 transition shadow-lg">
+                      <i data-lucide="chevron-down" class="w-4 h-4"></i> Tải thêm ${Math.min(appState.study.chunkSize, allFiltered.length - currentCount)} từ nữa...
+                    </button>
+                  </div>`
+                : ""
+            }
+          `
       }
     `;
 
@@ -649,11 +726,12 @@
               <i data-lucide="volume-2" class="w-4 h-4"></i>
             </button>
             <div class="flex-1 min-w-0">
-              <div class="flex items-baseline gap-2">
+              <div class="flex flex-wrap items-baseline gap-2">
                 <span class="hanzi text-2xl font-bold leading-none text-paper">${word.hanzi}</span>
                 <span class="text-xs sm:text-sm text-gold font-medium">${word.pinyin}</span>
+                ${word.pos ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-paper/60">${word.pos}</span>` : ""}
               </div>
-              <p class="text-xs sm:text-sm text-paper/70 mt-1 line-clamp-1">${word.meaning}</p>
+              <p class="text-xs sm:text-sm text-paper/70 mt-1 line-clamp-2">${word.meaning}</p>
             </div>
             <button data-action="toggle-master" data-id="${word.id}" class="master-badge text-xs rounded-full px-3.5 py-1.5 border transition ${
               isMastered
@@ -699,6 +777,23 @@
       };
     }
 
+    const studyAddBtn = document.getElementById("study-btn-hsk4-add");
+    if (studyAddBtn) {
+      studyAddBtn.onclick = () => openHsk4QuickAddModal();
+    }
+
+    dom.views.study.querySelectorAll("[data-study-submode]").forEach((btn) => {
+      btn.onclick = () => {
+        appState.study.subMode = btn.dataset.studySubmode;
+        renderStudy();
+        refreshIcons();
+      };
+    });
+
+    if (appState.study.subMode === "passages") {
+      attachStudyPassageEvents();
+    }
+
     // EVENT DELEGATION on the list container: zero DOM memory leaks
     if (listContainer) {
       listContainer.onclick = (e) => {
@@ -725,6 +820,284 @@
         }
       };
     }
+  }
+
+  function renderStudyPassagesHtml(passages) {
+    const showPinyin = appState.study.passageShowPinyin;
+    const showVi = appState.study.passageShowVi;
+
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4 p-3 rounded-2xl glass border border-white/10">
+        <div class="flex items-center gap-2 text-xs">
+          <button id="passage-toggle-pinyin" class="px-3 py-1.5 rounded-xl border transition ${
+            showPinyin ? "border-gold/60 bg-gold/15 text-gold font-semibold" : "border-white/15 text-paper/60"
+          }">Pinyin: ${showPinyin ? "Hiện" : "Ẩn"}</button>
+          <button id="passage-toggle-vi" class="px-3 py-1.5 rounded-xl border transition ${
+            showVi ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300 font-semibold" : "border-white/15 text-paper/60"
+          }">Dịch nghĩa: ${showVi ? "Hiện" : "Ẩn"}</button>
+        </div>
+        <span class="text-xs text-paper/50">Bấm biểu tượng loa để nghe từng câu hoặc cả bài</span>
+      </div>
+
+      <div class="space-y-5">
+        ${passages
+          .map((p, pIdx) => {
+            const fullText = (p.lines || []).map((l) => l.hanzi).join(" ");
+            return `
+              <article class="glass-card rounded-2xl p-4 sm:p-6 space-y-4">
+                <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/10">
+                  <div>
+                    <h3 class="text-base sm:text-lg font-bold text-gold">${p.title}</h3>
+                    ${
+                      p.context
+                        ? `<p class="text-sm hanzi text-paper/90 mt-1.5">${p.context}</p>`
+                        : ""
+                    }
+                    ${
+                      showVi && p.contextVi
+                        ? `<p class="text-xs text-paper/60 italic mt-0.5">${p.contextVi}</p>`
+                        : ""
+                    }
+                  </div>
+                  <button data-passage-speak-all="${pIdx}" data-text="${fullText.replace(/"/g, "&quot;")}" class="shrink-0 glass hover:border-gold/60 text-gold px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition">
+                    <i data-lucide="volume-2" class="w-4 h-4"></i> Nghe cả bài
+                  </button>
+                </div>
+
+                <div class="space-y-3">
+                  ${(p.lines || [])
+                    .map(
+                      (line) => `
+                        <div class="p-3 rounded-xl bg-white/[0.03] border border-white/5 flex items-start gap-3">
+                          <button data-passage-speak-line data-text="${(line.hanzi || "").replace(/"/g, "&quot;")}" class="mt-0.5 w-8 h-8 rounded-full bg-white/5 hover:bg-gold/20 text-gold flex items-center justify-center shrink-0 transition" title="Nghe câu này">
+                            <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                          <div class="flex-1 min-w-0">
+                            ${
+                              line.speaker
+                                ? `<span class="inline-block text-[11px] font-bold text-amber-300 mb-0.5">${line.speaker}:</span>`
+                                : ""
+                            }
+                            <p class="hanzi text-base sm:text-lg text-paper leading-relaxed">${line.hanzi}</p>
+                            ${
+                              showPinyin && line.pinyin
+                                ? `<p class="text-xs sm:text-sm text-gold/85 mt-1">${line.pinyin}</p>`
+                                : ""
+                            }
+                            ${
+                              showVi && line.vi
+                                ? `<p class="text-xs sm:text-sm text-paper/70 mt-1">${line.vi}</p>`
+                                : ""
+                            }
+                          </div>
+                        </div>
+                      `
+                    )
+                    .join("")}
+                </div>
+
+                ${
+                  p.questions && p.questions.length
+                    ? `<div class="pt-3 border-t border-white/10 space-y-2.5">
+                        <p class="text-xs uppercase tracking-wider text-gold/80 font-bold">Câu hỏi & Đáp án</p>
+                        ${p.questions
+                          .map(
+                            (q, qIdx) => `
+                              <div class="p-3 rounded-xl bg-white/[0.02] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <p class="text-xs sm:text-sm text-paper/90 hanzi">${q.question}</p>
+                                <div class="flex items-center gap-2 shrink-0">
+                                  <span id="passage-ans-${pIdx}-${qIdx}" class="hidden text-xs font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2.5 py-1 rounded-lg">
+                                    Đáp án: ${q.answer}${q.answerText ? ` (${q.answerText})` : ""}
+                                  </span>
+                                  <button data-toggle-ans="passage-ans-${pIdx}-${qIdx}" class="glass hover:border-gold/50 text-xs text-gold px-3 py-1 rounded-lg transition">
+                                    Xem đáp án
+                                  </button>
+                                </div>
+                              </div>
+                            `
+                          )
+                          .join("")}
+                      </div>`
+                    : ""
+                }
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function attachStudyPassageEvents() {
+    const pinyinBtn = document.getElementById("passage-toggle-pinyin");
+    if (pinyinBtn) {
+      pinyinBtn.onclick = () => {
+        appState.study.passageShowPinyin = !appState.study.passageShowPinyin;
+        renderStudy();
+        refreshIcons();
+      };
+    }
+
+    const viBtn = document.getElementById("passage-toggle-vi");
+    if (viBtn) {
+      viBtn.onclick = () => {
+        appState.study.passageShowVi = !appState.study.passageShowVi;
+        renderStudy();
+        refreshIcons();
+      };
+    }
+
+    dom.views.study.querySelectorAll("[data-passage-speak-all], [data-passage-speak-line]").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.text) speakChinese(btn.dataset.text);
+      };
+    });
+
+    dom.views.study.querySelectorAll("[data-toggle-ans]").forEach((btn) => {
+      btn.onclick = () => {
+        const target = document.getElementById(btn.dataset.toggleAns);
+        if (!target) return;
+        const isHidden = target.classList.contains("hidden");
+        target.classList.toggle("hidden", !isHidden);
+        btn.textContent = isHidden ? "Ẩn đáp án" : "Xem đáp án";
+      };
+    });
+  }
+
+  function openHsk4QuickAddModal() {
+    if (typeof HSK4Store === "undefined") {
+      showToast("Chưa nạp dữ liệu HSK 4.", "error");
+      return;
+    }
+
+    const existingModal = document.getElementById("hsk4-quick-add-modal");
+    if (existingModal) existingModal.remove();
+
+    const lessons = HSK4Store.getLessons();
+    const hasCustom = HSK4Store.hasCustomData();
+    const modal = document.createElement("div");
+    modal.id = "hsk4-quick-add-modal";
+    modal.className = "fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto";
+    modal.innerHTML = `
+      <div class="w-full max-w-2xl bg-[#18120e] border border-white/15 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
+        <div class="flex items-center justify-between pb-3 border-b border-white/10">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-gold font-bold">Mở rộng HSK 4 mỗi ngày</p>
+            <h3 class="text-lg sm:text-xl font-bold text-paper">Thêm từ vựng / bài học mới</h3>
+          </div>
+          <button id="hsk4-modal-close" class="p-2 rounded-xl text-paper/60 hover:text-white hover:bg-white/10 transition" aria-label="Đóng">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-paper/70 mb-1.5 font-medium">Chọn đích đến</label>
+            <select id="hsk4-target-lesson" class="w-full bg-ink border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60">
+              <option value="__new__">+ Tạo bài học mới</option>
+              ${lessons.map((l) => `<option value="${l.id}" ${l.id === appState.selectedTopic ? "selected" : ""}>${l.name}</option>`).join("")}
+            </select>
+          </div>
+          <div id="hsk4-new-lesson-fields">
+            <label class="block text-xs text-paper/70 mb-1.5 font-medium">Tên bài mới (VD: Bài 4 - Ngày 15/12)</label>
+            <input id="hsk4-new-lesson-title" type="text" placeholder="Bài ${lessons.length + 1}: ..." class="w-full bg-white/5 border border-white/15 text-paper rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-gold/60" />
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-xs text-paper/70 font-medium">Dán danh sách từ (mỗi dòng 1 từ hoặc JSON)</label>
+            <span id="hsk4-parse-preview" class="text-xs text-gold font-semibold">0 từ hợp lệ</span>
+          </div>
+          <textarea id="hsk4-quick-input" rows="7" placeholder="Định dạng đơn giản (mỗi dòng 1 từ):&#10;安排 | ānpái | đgt. | sắp xếp, bố trí&#10;坚持 | jiānchí | đgt. | kiên trì&#10;&#10;Hoặc dán JSON mảng:&#10;[{&quot;hanzi&quot;:&quot;安排&quot;,&quot;pinyin&quot;:&quot;ānpái&quot;,&quot;pos&quot;:&quot;đgt.&quot;,&quot;meaning&quot;:&quot;sắp xếp&quot;}]" class="w-full bg-white/5 border border-white/15 text-paper rounded-2xl p-3 text-xs sm:text-sm font-mono outline-none focus:border-gold/60"></textarea>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+          <div>
+            ${
+              hasCustom
+                ? `<button id="hsk4-clear-custom" class="text-xs text-vermillion hover:underline">Xóa dữ liệu tự thêm</button>`
+                : `<span class="text-[11px] text-paper/45">Lưu tự động vào localStorage (custom_hsk4_data)</span>`
+            }
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="hsk4-modal-cancel" class="glass px-4 py-2 rounded-xl text-xs sm:text-sm text-paper/70 hover:text-white transition">Hủy</button>
+            <button id="hsk4-modal-save" class="bg-gold hover:bg-amber-400 text-ink font-bold px-4 py-2 rounded-xl text-xs sm:text-sm transition shadow">Lưu & Cập nhật ngay</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+    refreshIcons();
+
+    const targetSelect = document.getElementById("hsk4-target-lesson");
+    const newTitleWrap = document.getElementById("hsk4-new-lesson-fields");
+    const newTitleInput = document.getElementById("hsk4-new-lesson-title");
+    const textarea = document.getElementById("hsk4-quick-input");
+    const previewEl = document.getElementById("hsk4-parse-preview");
+
+    const toggleNewFields = () => {
+      const isNew = targetSelect.value === "__new__";
+      newTitleWrap.classList.toggle("opacity-40", !isNew);
+      newTitleInput.disabled = !isNew;
+    };
+    toggleNewFields();
+    targetSelect.onchange = toggleNewFields;
+
+    textarea.oninput = () => {
+      try {
+        const parsed = HSK4Store.parseInput(textarea.value);
+        const total = (parsed.words || []).length;
+        previewEl.textContent = `${total} từ hợp lệ${parsed.passages?.length ? ` + ${parsed.passages.length} bài khóa` : ""}`;
+        previewEl.className = "text-xs text-emerald-400 font-semibold";
+      } catch (err) {
+        previewEl.textContent = "Lỗi cú pháp JSON";
+        previewEl.className = "text-xs text-vermillion font-semibold";
+      }
+    };
+
+    const closeModal = () => modal.remove();
+    document.getElementById("hsk4-modal-close").onclick = closeModal;
+    document.getElementById("hsk4-modal-cancel").onclick = closeModal;
+    modal.onclick = (e) => {
+      if (e.target === modal) closeModal();
+    };
+
+    const clearBtn = document.getElementById("hsk4-clear-custom");
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        if (!confirm("Bạn có chắc muốn xóa toàn bộ từ vựng/bài học tự thêm của HSK 4?")) return;
+        HSK4Store.clearCustomData();
+        appState.selectedTopic = "all";
+        closeModal();
+        renderLevelList();
+        renderProgress();
+        renderActiveView();
+        showToast("Đã xóa dữ liệu tự thêm của HSK 4.");
+      };
+    }
+
+    document.getElementById("hsk4-modal-save").onclick = () => {
+      try {
+        const parsed = HSK4Store.parseInput(textarea.value);
+        const res = HSK4Store.appendData({
+          targetLessonId: targetSelect.value,
+          newLessonTitle: newTitleInput.value || parsed.lessonTitle,
+          newLessonCn: parsed.lessonCn,
+          words: parsed.words,
+          passages: parsed.passages,
+        });
+        appState.selectedTopic = res.lessonId;
+        closeModal();
+        renderLevelList();
+        renderProgress();
+        renderActiveView();
+        showToast(`Đã thêm ${res.addedWords} từ mới vào HSK 4!`);
+      } catch (err) {
+        showToast(err.message || "Không thể lưu dữ liệu.", "error");
+      }
+    };
   }
 
   // ============================================================
@@ -2903,11 +3276,14 @@
   }
 
   // --- INITIALIZE ARCADE STATE & KHO TỪ VỰNG ---
-  function getArcadeWordPool(selectedLevels) {
+  function getArcadeWordPool(selectedLevels, hsk4LessonId = "all") {
     const levels = selectedLevels && selectedLevels.length ? selectedLevels : [appState.currentLevel || 1];
     let pool = [];
     for (const lvl of levels) {
-      const words = DataStore.getVocab({ level: lvl });
+      const words =
+        lvl === 4 && hsk4LessonId && hsk4LessonId !== "all"
+          ? DataStore.getVocab({ level: 4, topicId: hsk4LessonId })
+          : DataStore.getVocab({ level: lvl });
       pool = pool.concat(words);
     }
     if (!pool.length) pool = DataStore.getVocab({ level: 1 });
@@ -2920,7 +3296,8 @@
         screen: "lobby", // "lobby" | "game" | "gameover" | "victory"
         gameMode: "blade", // "blade" (Phi Đao) | "brush" (Thần Bút)
         playMode: "stage", // "stage" (Theo màn 15 từ) | "endless" (Vô hạn)
-        selectedLevels: [1], // [1], [2], [3], [4] or [1,2,3,4]
+        selectedLevels: [appState.currentLevel || 1], // [1], [2], [3], [4] or [1,2,3,4]
+        selectedHsk4Lesson: appState.currentLevel === 4 ? appState.selectedTopic || "all" : "all",
         
         score: 0,
         hearts: 3,
@@ -3026,6 +3403,16 @@
               `
               )
               .join("")}
+            ${
+              t.selectedLevels.length === 1 && t.selectedLevels[0] === 4
+                ? `<select id="arcade-hsk4-lesson-select" class="bg-ink border border-gold/40 text-paper rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-gold">
+                    <option value="all" ${t.selectedHsk4Lesson === "all" ? "selected" : ""}>Tất cả bài HSK 4</option>
+                    ${(DataStore.getTopicsByLevel(4) || [])
+                      .map((l) => `<option value="${l.id}" ${t.selectedHsk4Lesson === l.id ? "selected" : ""}>${l.name}</option>`)
+                      .join("")}
+                  </select>`
+                : ""
+            }
           </div>
 
           <!-- Bộ chọn chế độ: Theo màn 15 từ vs Vô hạn -->
@@ -3128,6 +3515,13 @@
       });
     });
 
+    const arcadeHsk4Select = document.getElementById("arcade-hsk4-lesson-select");
+    if (arcadeHsk4Select) {
+      arcadeHsk4Select.addEventListener("change", (e) => {
+        t.selectedHsk4Lesson = e.target.value;
+      });
+    }
+
     document.querySelectorAll("[data-lobby-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         t.playMode = btn.dataset.lobbyMode;
@@ -3162,7 +3556,7 @@
     t.targetFallingWord = null;
     t.isPandaThrowing = false;
 
-    const rawPool = getArcadeWordPool(t.selectedLevels);
+    const rawPool = getArcadeWordPool(t.selectedLevels, t.selectedHsk4Lesson);
     t.wordPool = t.playMode === "stage" ? rawPool.slice(0, 15) : rawPool;
     t.fallingWords = [];
     t.clearedWords = [];
