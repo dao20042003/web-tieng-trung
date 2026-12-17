@@ -667,13 +667,67 @@
   // ============================================================
   // 6. VIEW 2: STUDY (CHUNK RENDERING & HIGH PERFORMANCE VOCAB LIST)
   // ============================================================
+  function renderWordExamplesHtml(word, { mode = "study" } = {}) {
+    const examples = Array.isArray(word?.examples) ? word.examples : [];
+    if (!examples.length) return "";
+
+    const renderRows = () =>
+      examples
+        .map((ex) => {
+          const safeZh = String(ex.zh || "").replace(/"/g, "&quot;");
+          const speakAttr =
+            mode === "dict" ? `data-dict-speak="${safeZh}"` : `data-action="speak" data-text="${safeZh}"`;
+          return `
+            <div class="word-example-item">
+              <div class="min-w-0 flex-1 text-left">
+                <p class="hanzi text-sm text-paper leading-snug">${ex.zh}</p>
+                <p class="text-[11px] text-gold/85 font-mono mt-0.5">${ex.pinyin}</p>
+                <p class="text-xs text-paper/65 mt-0.5">${ex.vi}</p>
+              </div>
+              <button type="button" ${speakAttr} class="word-example-speak-btn shrink-0" title="Nghe câu ví dụ">
+                <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          `;
+        })
+        .join("");
+
+    if (mode === "flash") {
+      return `
+        <div class="word-examples-flash w-full max-w-md mt-4 text-left" onclick="event.stopPropagation()">
+          <p class="text-[10px] uppercase tracking-wider text-gold/80 font-bold mb-1.5">Ví dụ</p>
+          <div class="space-y-1.5">${renderRows()}</div>
+        </div>
+      `;
+    }
+
+    if (mode === "dict") {
+      return `
+        <div class="pt-3 border-t border-white/10">
+          <p class="text-xs uppercase tracking-wider text-paper/45 font-semibold mb-2">Ví dụ mẫu câu (${examples.length})</p>
+          <div class="space-y-2">${renderRows()}</div>
+        </div>
+      `;
+    }
+
+    return `
+      <details class="word-examples-details mt-2">
+        <summary class="word-examples-summary">
+          <span>Ví dụ (${examples.length})</span>
+        </summary>
+        <div class="space-y-1.5 mt-2">${renderRows()}</div>
+      </details>
+    `;
+  }
+
   function createVocabRowElement(word, isMastered) {
     const itemEl = document.createElement("div");
-    itemEl.className = "glass-card px-4 py-3 rounded-2xl flex items-center gap-3.5 transition group";
+    itemEl.className = "glass-card px-4 py-3 rounded-2xl flex items-start gap-3.5 transition group";
     itemEl.id = `vocab-row-${word.id}`;
     const safeHanzi = String(word.hanzi || "").replace(/"/g, "&quot;");
+    const examplesHtml = renderWordExamplesHtml(word, { mode: "study" });
     itemEl.innerHTML = `
-      <button data-action="speak" data-text="${safeHanzi}" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0 hover:bg-gold/20 text-gold transition" title="Nghe phát âm">
+      <button data-action="speak" data-text="${safeHanzi}" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0 hover:bg-gold/20 text-gold transition mt-0.5" title="Nghe phát âm">
         <i data-lucide="volume-2" class="w-4 h-4"></i>
       </button>
       <div class="flex-1 min-w-0">
@@ -683,8 +737,9 @@
           ${word.pos ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-paper/60">${word.pos}</span>` : ""}
         </div>
         <p class="text-xs sm:text-sm text-paper/70 mt-1 line-clamp-2">${word.meaning}</p>
+        ${examplesHtml}
       </div>
-      <button data-action="toggle-master" data-id="${word.id}" class="master-badge text-xs rounded-full px-3.5 py-1.5 border transition ${
+      <button data-action="toggle-master" data-id="${word.id}" class="master-badge text-xs rounded-full px-3.5 py-1.5 border transition shrink-0 mt-0.5 ${
         isMastered
           ? "border-emerald-500/60 bg-emerald-950/40 text-emerald-300 font-medium"
           : "border-white/15 text-paper/50 hover:border-gold/40 hover:text-paper"
@@ -1220,17 +1275,18 @@
               </p>
             </div>
 
-            <!-- Mặt sau (Back): Hán tự nhỏ, Pinyin vàng, Nghĩa tiếng Việt, Nút loa -->
-            <div class="flip-face flip-back select-none">
+            <!-- Mặt sau (Back): Hán tự nhỏ, Pinyin vàng, Nghĩa tiếng Việt, Ví dụ, Nút loa -->
+            <div class="flip-face flip-back select-none overflow-y-auto">
               <div class="flex-1 flex flex-col items-center justify-center w-full text-center">
-                <p class="hanzi text-3xl sm:text-4xl text-paper/70 font-medium mb-1.5">${currentWord.hanzi}</p>
-                <p class="text-xl sm:text-2xl text-gold font-bold mb-3 tracking-wide">${currentWord.pinyin}</p>
-                <p class="text-2xl sm:text-3xl font-bold text-paper max-w-md leading-relaxed">${currentWord.meaning}</p>
-                <button id="flash-speak-back" class="flash-speaker-btn mt-6" title="Nghe phát âm">
+                <p class="hanzi text-3xl sm:text-4xl text-paper/70 font-medium mb-1">${currentWord.hanzi}</p>
+                <p class="text-lg sm:text-xl text-gold font-bold mb-2 tracking-wide">${currentWord.pinyin}</p>
+                <p class="text-xl sm:text-2xl font-bold text-paper max-w-md leading-snug">${currentWord.meaning}</p>
+                <button id="flash-speak-back" class="flash-speaker-btn mt-4" title="Nghe phát âm">
                   <i data-lucide="volume-2" class="w-5 h-5 text-gold"></i>
                 </button>
+                ${renderWordExamplesHtml(currentWord, { mode: "flash" })}
               </div>
-              <p class="text-xs text-paper/40 mt-auto pt-4 flex items-center gap-1.5 tracking-wide">
+              <p class="text-xs text-paper/40 mt-auto pt-3 flex items-center gap-1.5 tracking-wide">
                 <i data-lucide="rotate-cw" class="w-3.5 h-3.5 opacity-60"></i> Nhấn để lật lại mặt trước
               </p>
             </div>
@@ -1270,6 +1326,13 @@
     document.getElementById("flash-speak-back")?.addEventListener("click", (e) => {
       e.stopPropagation();
       speakChinese(currentWord.hanzi);
+    });
+
+    cardEl?.querySelectorAll('.word-examples-flash [data-action="speak"]').forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        speakChinese(btn.dataset.text);
+      });
     });
 
     document.getElementById("flash-btn-master")?.addEventListener("click", () => {
@@ -5444,6 +5507,8 @@
               <p class="text-xs uppercase tracking-wider text-paper/40 font-semibold mb-1">Nghĩa tiếng Việt</p>
               <p class="text-lg sm:text-xl font-bold text-paper leading-relaxed">${primaryWord.meaning}</p>
             </div>
+
+            ${renderWordExamplesHtml(primaryWord, { mode: "dict" })}
 
             <!-- PHÍM NHẢY NHANH SANG CÁC TAB CHI TIẾT -->
             <div class="pt-4 flex flex-wrap gap-2.5">

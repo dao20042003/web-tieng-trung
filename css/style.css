@@ -1515,6 +1515,62 @@ body.is-dict-view #top-search-bar-container {
   display: none !important;
 }
 
+/* ================= WORD EXAMPLES (STUDY / FLASHCARD / DICT) ================= */
+.word-examples-details {
+  border-top: 1px dashed rgba(255, 248, 240, 0.08);
+  padding-top: 0.45rem;
+}
+
+.word-examples-summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: rgba(212, 160, 23, 0.9);
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.word-examples-summary:hover {
+  color: #facc15;
+}
+
+.word-example-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.word-example-speak-btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--gold);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.word-example-speak-btn:hover {
+  background: rgba(212, 160, 23, 0.22);
+  transform: scale(1.05);
+}
+
+.word-examples-flash {
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1rem;
+  padding: 0.65rem 0.75rem;
+}
+
 /* ================= GRAMMAR VIEW (NGỮ PHÁP 70 CẤU TRÚC) ================= */
 .grammar-part-pill {
   background: rgba(255, 255, 255, 0.04);
