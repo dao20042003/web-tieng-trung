@@ -76,6 +76,7 @@
       speechRecognizer: null,
       handwritingStrokes: [],
       handwritingCandidates: [],
+      handwritingSelectedChar: "",
       showStrokeGuide: true,
     },
   };
@@ -4959,6 +4960,7 @@
     d.activeModal = null;
     d.handwritingStrokes = [];
     d.handwritingCandidates = [];
+    d.handwritingSelectedChar = "";
 
     // Tìm kiếm kết quả từ vựng
     const words = searchDictWords(clean, d.langMode);
@@ -5923,40 +5925,72 @@
     15: ["题", "颜", "熟", "懂", "糖", "镜", "餐", "操", "繁", "翻", "赞", "警", "露", "囊", "衢"],
   };
 
+  let cachedHskSingleHanziSet = null;
+  function getHskSingleHanziSet() {
+    if (cachedHskSingleHanziSet) return cachedHskSingleHanziSet;
+    const set = new Set();
+    const list = typeof VOCAB_DATA !== "undefined" && Array.isArray(VOCAB_DATA) ? VOCAB_DATA : [];
+    list.forEach((item) => {
+      if (!item?.word) return;
+      for (const ch of item.word) {
+        if (/[\u4e00-\u9fa5]/.test(ch)) {
+          set.add(ch);
+        }
+      }
+    });
+    cachedHskSingleHanziSet = set;
+    return set;
+  }
+
   function getOfflineHandwritingCandidates(strokeCount) {
     if (!strokeCount || strokeCount <= 0) return DEFAULT_HANDWRITING_CHARS;
-    if (strokeCount in OFFLINE_STROKE_MAP) {
-      return OFFLINE_STROKE_MAP[strokeCount];
-    }
-    if (strokeCount > 15) {
-      return OFFLINE_STROKE_MAP[15];
-    }
-    return DEFAULT_HANDWRITING_CHARS;
+    const baseList =
+      strokeCount in OFFLINE_STROKE_MAP
+        ? OFFLINE_STROKE_MAP[strokeCount]
+        : strokeCount > 15
+          ? OFFLINE_STROKE_MAP[15]
+          : DEFAULT_HANDWRITING_CHARS;
+
+    const hskSet = getHskSingleHanziSet();
+    if (hskSet.size === 0) return baseList;
+
+    const inHsk = [];
+    const others = [];
+    baseList.forEach((ch) => {
+      if (hskSet.has(ch)) inHsk.push(ch);
+      else others.push(ch);
+    });
+    return [...inHsk, ...others];
   }
 
   function renderHandwritingModal(showGuide) {
     const d = appState.dict;
     const currentCandidates = d.handwritingCandidates.length > 0 ? d.handwritingCandidates : DEFAULT_HANDWRITING_CHARS;
     const strokeCount = d.handwritingStrokes.length;
-    const topChar = d.handwritingCandidates.length > 0 ? d.handwritingCandidates[0] : null;
+    const activeChar =
+      d.handwritingSelectedChar && currentCandidates.includes(d.handwritingSelectedChar)
+        ? d.handwritingSelectedChar
+        : d.handwritingCandidates.length > 0
+          ? d.handwritingCandidates[0]
+          : "";
 
     return `
       <div class="dict-modal-overlay" id="dict-draw-modal-backdrop">
-        <div class="dict-modal-card p-5 sm:p-6 space-y-4">
+        <div class="dict-modal-card p-4 sm:p-6 space-y-3.5 sm:space-y-4">
           <!-- Header Modal -->
           <div class="flex items-center justify-between pb-3 border-b border-white/10">
             <div class="flex items-center gap-2">
-              <i data-lucide="pen-tool" class="w-5 h-5 text-amber-400"></i>
+              <i data-lucide="pen-tool" class="w-5 h-5 text-amber-400 shrink-0"></i>
               <div>
                 <h3 class="text-base font-bold text-paper">Bảng vẽ viết tay chữ Hán</h3>
-                <p class="text-[11px] text-paper/40">Nhận diện nét vẽ theo thời gian thực (Google AI & HSK)</p>
+                <p class="text-[11px] text-paper/45">Nhận diện thời gian thực (Google IME &amp; dự phòng HSK Offline)</p>
               </div>
             </div>
-            <div class="flex items-center gap-2">
-              <span id="handwriting-stroke-count" class="text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-paper/70 font-mono">
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="handwriting-stroke-count" class="text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-paper/75 font-mono">
                 ${strokeCount} nét
               </span>
-              <button class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg transition" title="Đóng bảng vẽ">
+              <button class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg transition" title="Đóng bảng vẽ" aria-label="Đóng bảng vẽ">
                 <i data-lucide="x" class="w-5 h-5"></i>
               </button>
             </div>
@@ -5979,24 +6013,24 @@
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa hết
               </button>
               <button id="modal-btn-search-first" class="bg-gold hover:bg-gold-light text-slate-950 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition shadow-lg shadow-gold/20 ${
-                topChar ? "" : "opacity-50 cursor-not-allowed"
-              }" ${topChar ? "" : "disabled"} title="Tra cứu chữ nhận diện đầu tiên">
-                <i data-lucide="search" class="w-3.5 h-3.5"></i> ${topChar ? `Tìm "${topChar}"` : "Tìm chữ đầu tiên"}
+                activeChar ? "" : "opacity-50 cursor-not-allowed"
+              }" ${activeChar ? "" : "disabled"} title="Tra cứu chữ đang chọn">
+                <i data-lucide="search" class="w-3.5 h-3.5"></i> ${activeChar ? `Tìm "${activeChar}"` : "Chọn hoặc vẽ chữ"}
               </button>
             </div>
           </div>
 
           <!-- Gợi ý chữ Hán nhận diện -->
           <div class="pt-3 border-t border-white/10 space-y-2">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="text-xs text-paper/60 font-medium">Gợi ý chữ Hán nhận diện:</span>
-                <span id="handwriting-status-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-paper/50 font-medium">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs text-paper/60 font-medium shrink-0">Gợi ý:</span>
+                <span id="handwriting-status-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-paper/60 font-medium truncate">
                   ${strokeCount > 0 ? "✓ Đã nhận diện" : "✍️ Hãy viết chữ vào ô"}
                 </span>
               </div>
-              <span id="handwriting-engine-badge" class="text-[10px] text-paper/40 font-mono">
-                ${strokeCount > 0 ? "Google IME" : "Sẵn sàng"}
+              <span id="handwriting-engine-badge" class="text-[10px] text-paper/45 font-mono shrink-0">
+                Google IME &amp; HSK
               </span>
             </div>
 
@@ -6004,17 +6038,19 @@
               ${currentCandidates
                 .map((char, idx) => {
                   const isFirst = strokeCount > 0 && idx === 0;
+                  const isActive = char === activeChar;
                   return `
-                    <button class="handwriting-cand-btn ${
+                    <button type="button" aria-pressed="${isActive ? "true" : "false"}" class="handwriting-cand-btn ${
                       isFirst ? "handwriting-cand-first ring-2 ring-gold/40" : ""
-                    } w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
-                      data-select-handwriting-char="${char}" title="Bấm để tra cứu chữ ${char}">
+                    } ${isActive ? "handwriting-cand-active" : ""} w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
+                      data-select-handwriting-char="${char}" title="Chạm để chọn chữ ${char} (chạm đúp để tra ngay)">
                       ${char}
                     </button>
                   `;
                 })
                 .join("")}
             </div>
+            <p class="text-[10px] text-paper/40 text-center">Chạm 1 lần để chọn chữ, bấm nút Tìm (hoặc chạm đúp) để tra cứu</p>
           </div>
         </div>
       </div>
@@ -6170,6 +6206,8 @@
     document.getElementById("dict-btn-draw")?.addEventListener("click", () => {
       d.activeModal = "draw";
       d.handwritingStrokes = [];
+      d.handwritingCandidates = [];
+      d.handwritingSelectedChar = "";
       renderDict();
       initCanvasDrawing("modal-draw-canvas");
     });
@@ -6351,33 +6389,65 @@
 
   // --- ENGINE NHẬN DIỆN CHỮ VIẾT TAY (GOOGLE INPUT TOOLS & OFFLINE FALLBACK) ---
   let recognitionDebounceTimer = null;
+  let activeRecognitionController = null;
+  let recognitionSeq = 0;
+
+  function updateHandwritingSearchButton(char) {
+    const firstSearchBtn = document.getElementById("modal-btn-search-first");
+    if (!firstSearchBtn) return;
+    if (char) {
+      firstSearchBtn.disabled = false;
+      firstSearchBtn.classList.remove("opacity-50", "cursor-not-allowed");
+      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Tìm "${char}"`;
+    } else {
+      firstSearchBtn.disabled = true;
+      firstSearchBtn.classList.add("opacity-50", "cursor-not-allowed");
+      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Chọn hoặc vẽ chữ`;
+    }
+    refreshIcons();
+  }
+
+  function selectHandwritingCandidate(char) {
+    const d = appState.dict;
+    d.handwritingSelectedChar = char || "";
+    updateHandwritingSearchButton(d.handwritingSelectedChar);
+
+    const container = document.getElementById("handwriting-candidates-container");
+    if (!container) return;
+    container.querySelectorAll("[data-select-handwriting-char]").forEach((btn) => {
+      const isSelected = btn.getAttribute("data-select-handwriting-char") === d.handwritingSelectedChar;
+      btn.classList.toggle("handwriting-cand-active", isSelected);
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    });
+  }
 
   async function recognizeHandwritingStrokes() {
     const d = appState.dict;
     const countBadge = document.getElementById("handwriting-stroke-count");
     const statusBadge = document.getElementById("handwriting-status-badge");
     const engineBadge = document.getElementById("handwriting-engine-badge");
-    const firstSearchBtn = document.getElementById("modal-btn-search-first");
 
     const strokeCount = d.handwritingStrokes.length;
     if (countBadge) {
       countBadge.textContent = `${strokeCount} nét`;
     }
 
+    const currentSeq = ++recognitionSeq;
+    if (activeRecognitionController) {
+      activeRecognitionController.abort();
+      activeRecognitionController = null;
+    }
+
     if (strokeCount === 0) {
       d.handwritingCandidates = [];
+      d.handwritingSelectedChar = "";
       if (statusBadge) {
-        statusBadge.innerHTML = `<span class="text-paper/50">✍️ Hãy viết chữ vào ô</span>`;
+        statusBadge.innerHTML = `<span class="text-paper/55">✍️ Hãy viết chữ vào ô</span>`;
       }
       if (engineBadge) {
-        engineBadge.textContent = "Sẵn sàng";
+        engineBadge.textContent = "Google IME & HSK";
       }
-      if (firstSearchBtn) {
-        firstSearchBtn.disabled = true;
-        firstSearchBtn.classList.add("opacity-50", "cursor-not-allowed");
-        firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Tìm chữ đầu tiên`;
-        refreshIcons();
-      }
+      updateHandwritingSearchButton("");
       renderHandwritingCandidates(DEFAULT_HANDWRITING_CHARS);
       return;
     }
@@ -6424,10 +6494,11 @@
     let recognizedChars = [];
     let isOnline = false;
 
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2800);
+    const controller = new AbortController();
+    activeRecognitionController = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 3200);
 
+    try {
       const res = await fetch("https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8", {
         method: "POST",
         headers: {
@@ -6438,9 +6509,16 @@
       });
       clearTimeout(timeoutId);
 
+      if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
+        return;
+      }
+
       if (res.ok) {
         const data = await res.json();
-        if (data && data[0] === "SUCCESS" && data[1] && data[1][0] && data[1][0][1]) {
+        if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
+          return;
+        }
+        if (data && data[0] === "SUCCESS" && data[1] && data[1][0] && Array.isArray(data[1][0][1])) {
           const rawList = data[1][0][1];
           const hanziRegex = /[\u4e00-\u9fa5]/;
           const validChars = [];
@@ -6459,7 +6537,21 @@
         }
       }
     } catch (err) {
-      console.warn("Handwriting recognition online request failed, falling back to offline engine:", err);
+      clearTimeout(timeoutId);
+      if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
+        return;
+      }
+      if (err?.name !== "AbortError") {
+        console.warn("Handwriting recognition online request failed, falling back to offline engine:", err);
+      }
+    } finally {
+      if (activeRecognitionController === controller) {
+        activeRecognitionController = null;
+      }
+    }
+
+    if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
+      return;
     }
 
     // Fallback offline nếu online không trả về kết quả
@@ -6469,25 +6561,21 @@
     }
 
     d.handwritingCandidates = recognizedChars;
+    if (!d.handwritingSelectedChar || !recognizedChars.includes(d.handwritingSelectedChar)) {
+      d.handwritingSelectedChar = recognizedChars[0] || "";
+    }
 
     // Cập nhật giao diện
     if (statusBadge) {
       statusBadge.innerHTML = isOnline
-        ? `<span class="text-emerald-400 flex items-center gap-1 font-semibold">✓ Đã nhận diện</span>`
-        : `<span class="text-amber-400 flex items-center gap-1 font-semibold">⚡ Offline (${strokeCount} nét)</span>`;
+        ? `<span class="text-emerald-400 flex items-center gap-1 font-semibold">✓ Đã nhận diện (${recognizedChars.length} gợi ý)</span>`
+        : `<span class="text-amber-400 flex items-center gap-1 font-semibold">⚡ Dự phòng HSK (${strokeCount} nét)</span>`;
     }
     if (engineBadge) {
-      engineBadge.textContent = isOnline ? "Google IME (Online)" : "HSK Lexis (Offline)";
+      engineBadge.textContent = isOnline ? "Google IME (Online)" : "HSK Offline";
     }
 
-    if (firstSearchBtn && recognizedChars.length > 0) {
-      firstSearchBtn.disabled = false;
-      firstSearchBtn.classList.remove("opacity-50", "cursor-not-allowed");
-      const topChar = recognizedChars[0];
-      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Tìm "${topChar}"`;
-      refreshIcons();
-    }
-
+    updateHandwritingSearchButton(d.handwritingSelectedChar);
     renderHandwritingCandidates(recognizedChars);
   }
 
@@ -6504,36 +6592,49 @@
       return;
     }
 
-    const hasStrokes = appState.dict.handwritingStrokes.length > 0;
+    const d = appState.dict;
+    const hasStrokes = d.handwritingStrokes.length > 0;
+    const activeChar =
+      d.handwritingSelectedChar && chars.includes(d.handwritingSelectedChar)
+        ? d.handwritingSelectedChar
+        : hasStrokes
+          ? chars[0]
+          : "";
 
     container.innerHTML = chars
       .map((char, idx) => {
         const isFirst = hasStrokes && idx === 0;
+        const isActive = char === activeChar;
         return `
-          <button class="handwriting-cand-btn ${
+          <button type="button" aria-pressed="${isActive ? "true" : "false"}" class="handwriting-cand-btn ${
             isFirst ? "handwriting-cand-first ring-2 ring-gold/40" : ""
-          } w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
-            data-select-handwriting-char="${char}" title="Bấm để tra cứu chữ ${char}">
+          } ${isActive ? "handwriting-cand-active" : ""} w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
+            data-select-handwriting-char="${char}" title="Chạm để chọn chữ ${char} (chạm đúp để tra ngay)">
             ${char}
           </button>
         `;
       })
       .join("");
-
-    container.querySelectorAll("[data-select-handwriting-char]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const char = btn.dataset.selectHandwritingChar;
-        handleSelectHandwritingChar(char);
-      });
-    });
   }
 
   function handleSelectHandwritingChar(char) {
     if (!char) return;
+    const searchInput = document.getElementById("dict-search-input");
+    if (searchInput) {
+      searchInput.value = char;
+    }
+    if (recognitionDebounceTimer) {
+      clearTimeout(recognitionDebounceTimer);
+      recognitionDebounceTimer = null;
+    }
+    if (activeRecognitionController) {
+      activeRecognitionController.abort();
+      activeRecognitionController = null;
+    }
     performDictionarySearch(char);
   }
 
-  // --- ENGINE VẼ NÉT TRÊN CANVAS (TOUCH & MOUSE) ---
+  // --- ENGINE VẼ NÉT TRÊN CANVAS (POINTER EVENTS: TOUCH & MOUSE) ---
   function initCanvasDrawing(canvasId, guideChar = null) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) return;
@@ -6542,8 +6643,11 @@
 
     const d = appState.dict;
     let isDrawing = false;
+    let activePointerId = null;
     let currentStroke = [];
     const isModal = canvasId === "modal-draw-canvas";
+
+    canvas.style.touchAction = "none";
 
     const drawGuidelinesAndGhost = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -6599,29 +6703,39 @@
 
     const getPos = (e) => {
       const rect = canvas.getBoundingClientRect();
-      const touch = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
-      const clientX = touch ? touch.clientX : e.clientX;
-      const clientY = touch ? touch.clientY : e.clientY;
       const scaleX = canvas.width / (rect.width || 1);
       const scaleY = canvas.height / (rect.height || 1);
       return {
-        x: (clientX - rect.left) * scaleX,
-        y: (clientY - rect.top) * scaleY,
+        x: (e.clientX - rect.left) * scaleX,
+        y: (e.clientY - rect.top) * scaleY,
       };
     };
 
     const start = (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (isDrawing && activePointerId !== null && e.pointerId !== activePointerId) return;
       if (e.cancelable) e.preventDefault();
+
       isDrawing = true;
+      activePointerId = e.pointerId;
+      try {
+        canvas.setPointerCapture?.(e.pointerId);
+      } catch (_) {}
+
       const pos = getPos(e);
       const now = Date.now();
       currentStroke = [{ x: pos.x, y: pos.y, t: now }];
       d.handwritingStrokes.push(currentStroke);
       drawGuidelinesAndGhost();
+
+      if (isModal && recognitionDebounceTimer) {
+        clearTimeout(recognitionDebounceTimer);
+        recognitionDebounceTimer = null;
+      }
     };
 
     const move = (e) => {
-      if (!isDrawing) return;
+      if (!isDrawing || e.pointerId !== activePointerId) return;
       if (e.cancelable) e.preventDefault();
       const pos = getPos(e);
       const now = Date.now();
@@ -6637,8 +6751,16 @@
 
     const end = (e) => {
       if (!isDrawing) return;
+      if (e && typeof e.pointerId === "number" && e.pointerId !== activePointerId) return;
       if (e && e.cancelable) e.preventDefault();
+
       isDrawing = false;
+      try {
+        if (activePointerId !== null) {
+          canvas.releasePointerCapture?.(activePointerId);
+        }
+      } catch (_) {}
+      activePointerId = null;
       currentStroke = [];
       drawGuidelinesAndGhost();
 
@@ -6654,61 +6776,68 @@
 
         recognitionDebounceTimer = setTimeout(() => {
           recognizeHandwritingStrokes();
-        }, 150);
+        }, 220);
       }
     };
 
-    canvas.addEventListener("mousedown", start);
-    canvas.addEventListener("mousemove", move);
-    canvas.addEventListener("touchstart", start, { passive: false });
-    canvas.addEventListener("touchmove", move, { passive: false });
-
-    if (window.__hwEndListener) {
-      window.removeEventListener("mouseup", window.__hwEndListener);
-      window.removeEventListener("touchend", window.__hwEndListener);
-    }
-    window.__hwEndListener = end;
-    window.addEventListener("mouseup", end);
-    window.addEventListener("touchend", end);
+    canvas.addEventListener("pointerdown", start);
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
 
     if (isModal) {
       // Gán sự kiện nút trong modal
       document.getElementById("modal-btn-undo-draw")?.addEventListener("click", () => {
+        if (d.handwritingStrokes.length === 0) return;
         d.handwritingStrokes.pop();
         drawGuidelinesAndGhost();
         clearTimeout(recognitionDebounceTimer);
+        recognitionDebounceTimer = null;
         const countBadge = document.getElementById("handwriting-stroke-count");
         if (countBadge) countBadge.textContent = `${d.handwritingStrokes.length} nét`;
         recognitionDebounceTimer = setTimeout(() => {
           recognizeHandwritingStrokes();
-        }, 100);
+        }, 120);
       });
 
       document.getElementById("modal-btn-clear-draw")?.addEventListener("click", () => {
         d.handwritingStrokes = [];
         d.handwritingCandidates = [];
+        d.handwritingSelectedChar = "";
         drawGuidelinesAndGhost();
         clearTimeout(recognitionDebounceTimer);
+        recognitionDebounceTimer = null;
         recognizeHandwritingStrokes();
       });
 
       document.getElementById("modal-btn-search-first")?.addEventListener("click", () => {
-        if (d.handwritingCandidates && d.handwritingCandidates.length > 0) {
-          handleSelectHandwritingChar(d.handwritingCandidates[0]);
+        const targetChar =
+          d.handwritingSelectedChar ||
+          (d.handwritingCandidates && d.handwritingCandidates.length > 0 ? d.handwritingCandidates[0] : "");
+        if (targetChar) {
+          handleSelectHandwritingChar(targetChar);
         } else if (d.handwritingStrokes.length > 0) {
           const fallback = getOfflineHandwritingCandidates(d.handwritingStrokes.length);
           if (fallback.length > 0) {
             handleSelectHandwritingChar(fallback[0]);
           }
         } else {
-          showToast("Vui lòng viết nét chữ trước khi tra cứu.", "warning");
+          showToast("Vui lòng viết hoặc chọn một chữ trước khi tra cứu.", "warning");
         }
       });
 
-      document.querySelectorAll("#handwriting-candidates-container [data-select-handwriting-char]").forEach((btn) => {
-        btn.addEventListener("click", () => {
+      const candContainer = document.getElementById("handwriting-candidates-container");
+      candContainer?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-select-handwriting-char]");
+        if (btn) {
+          selectHandwritingCandidate(btn.dataset.selectHandwritingChar);
+        }
+      });
+      candContainer?.addEventListener("dblclick", (e) => {
+        const btn = e.target.closest("[data-select-handwriting-char]");
+        if (btn) {
           handleSelectHandwritingChar(btn.dataset.selectHandwritingChar);
-        });
+        }
       });
     } else {
       // Nút Hoàn tác & Xóa nét trên tab Hán tự
