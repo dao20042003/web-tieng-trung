@@ -3354,15 +3354,15 @@
   }
 
   // --- INITIALIZE ARCADE STATE & KHO TỪ VỰNG ---
-  function getArcadeWordPool(selectedLevels, hsk4LessonId = "all") {
+  function getArcadeWordPool(selectedLevels, topicId = "all") {
     const levels = selectedLevels && selectedLevels.length ? selectedLevels : [appState.currentLevel || 1];
     let pool = [];
-    for (const lvl of levels) {
-      const words =
-        lvl === 4 && hsk4LessonId && hsk4LessonId !== "all"
-          ? DataStore.getVocab({ level: 4, topicId: hsk4LessonId })
-          : DataStore.getVocab({ level: lvl });
-      pool = pool.concat(words);
+    if (levels.length === 1 && topicId && topicId !== "all") {
+      pool = DataStore.getVocab({ level: levels[0], topicId });
+    } else {
+      for (const lvl of levels) {
+        pool = pool.concat(DataStore.getVocab({ level: lvl }));
+      }
     }
     if (!pool.length) pool = DataStore.getVocab({ level: 1 });
     return shuffle(pool);
@@ -3374,8 +3374,8 @@
         screen: "lobby", // "lobby" | "game" | "gameover" | "victory"
         gameMode: "blade", // "blade" (Phi Đao) | "brush" (Thần Bút)
         playMode: "stage", // "stage" (Theo màn 15 từ) | "endless" (Vô hạn)
-        selectedLevels: [appState.currentLevel || 1], // [1], [2], [3], [4] or [1,2,3,4]
-        selectedHsk4Lesson: appState.currentLevel === 4 ? appState.selectedTopic || "all" : "all",
+        selectedLevels: [appState.currentLevel || 1], // [1], [2], [3], ["hsk3_sach"], [4] or all
+        selectedTopic: appState.selectedTopic || "all",
         
         score: 0,
         hearts: 3,
@@ -3481,16 +3481,25 @@
               `
               )
               .join("")}
-            ${
-              t.selectedLevels.length === 1 && t.selectedLevels[0] === 4
-                ? `<select id="arcade-hsk4-lesson-select" class="bg-ink border border-gold/40 text-paper rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-gold">
-                    <option value="all" ${t.selectedHsk4Lesson === "all" ? "selected" : ""}>Tất cả bài HSK 4</option>
-                    ${(DataStore.getTopicsByLevel(4) || [])
-                      .map((l) => `<option value="${l.id}" ${t.selectedHsk4Lesson === l.id ? "selected" : ""}>${l.name}</option>`)
-                      .join("")}
-                  </select>`
-                : ""
-            }
+            ${(() => {
+              if (t.selectedLevels.length !== 1) return "";
+              const singleLvl = t.selectedLevels[0];
+              const topics = DataStore.getTopicsByLevel(singleLvl) || [];
+              if (!topics.length) return "";
+              const isHsk4 = singleLvl === 4;
+              const allLabel = isHsk4 ? "Tất cả bài HSK 4" : "Tất cả danh sách / chủ đề";
+              return `
+                <select id="arcade-topic-select" class="bg-ink border border-gold/40 text-paper rounded-xl px-2.5 py-1.5 text-xs outline-none focus:border-gold max-w-[220px] truncate" aria-label="Chọn danh sách từ vựng">
+                  <option value="all" ${t.selectedTopic === "all" ? "selected" : ""}>${allLabel}</option>
+                  ${topics
+                    .map((l) => {
+                      const label = isHsk4 ? l.name : l.cn ? `${l.name} (${l.cn})` : l.name;
+                      return `<option value="${l.id}" ${t.selectedTopic === l.id ? "selected" : ""}>${label}</option>`;
+                    })
+                    .join("")}
+                </select>
+              `;
+            })()}
           </div>
 
           <!-- Bộ chọn chế độ: Theo màn 15 từ vs Vô hạn -->
@@ -3589,14 +3598,16 @@
         } else {
           t.selectedLevels = [lvl === "hsk3_sach" ? "hsk3_sach" : Number(lvl)];
         }
+        t.selectedTopic = "all";
         renderArcadeLobby();
+        refreshIcons();
       });
     });
 
-    const arcadeHsk4Select = document.getElementById("arcade-hsk4-lesson-select");
-    if (arcadeHsk4Select) {
-      arcadeHsk4Select.addEventListener("change", (e) => {
-        t.selectedHsk4Lesson = e.target.value;
+    const arcadeTopicSelect = document.getElementById("arcade-topic-select");
+    if (arcadeTopicSelect) {
+      arcadeTopicSelect.addEventListener("change", (e) => {
+        t.selectedTopic = e.target.value;
       });
     }
 
@@ -3604,6 +3615,7 @@
       btn.addEventListener("click", () => {
         t.playMode = btn.dataset.lobbyMode;
         renderArcadeLobby();
+        refreshIcons();
       });
     });
 
@@ -3634,8 +3646,9 @@
     t.targetFallingWord = null;
     t.isPandaThrowing = false;
 
-    const rawPool = getArcadeWordPool(t.selectedLevels, t.selectedHsk4Lesson);
+    const rawPool = getArcadeWordPool(t.selectedLevels, t.selectedTopic);
     t.wordPool = t.playMode === "stage" ? rawPool.slice(0, 15) : rawPool;
+    t.targetTotal = t.playMode === "stage" ? t.wordPool.length : 15;
     t.fallingWords = [];
     t.clearedWords = [];
     t.missedWords = [];
@@ -3708,7 +3721,7 @@
 
         t.lastSpawnTime = timestamp;
       } else if (t.playMode === "endless") {
-        t.wordPool = getArcadeWordPool(t.selectedLevels);
+        t.wordPool = getArcadeWordPool(t.selectedLevels, t.selectedTopic);
       }
     }
 
