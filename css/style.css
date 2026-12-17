@@ -696,12 +696,27 @@ body {
   .mobile-safe-typing,
   .mobile-safe-sentence {
     padding-top: 0.25rem;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
     margin-top: 0;
   }
 
   .mobile-safe-typing .typing-input {
-    font-size: 1.45rem;
+    font-size: 1.35rem;
     padding: 0.6rem 1rem;
+  }
+
+  body.keyboard-open main {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  body.keyboard-open main > header {
+    margin-bottom: 0.75rem;
+  }
+
+  body.keyboard-open .arcade-container {
+    min-height: 290px;
+    height: min(360px, 54dvh);
   }
 }
 

@@ -140,9 +140,10 @@
     });
 
     if (appState.filterStatus === "all") return list;
-    
+
+    const masteredSet = new Set(ProgressStore.getMasteredIds(appState.currentLevel));
     return list.filter((word) => {
-      const isMastered = ProgressStore.isMastered(appState.currentLevel, word.id);
+      const isMastered = masteredSet.has(word.id);
       return appState.filterStatus === "mastered" ? isMastered : !isMastered;
     });
   }
@@ -191,6 +192,9 @@
   // ============================================================
   let currentUtterance = null;
   let cachedVoices = [];
+  let speakTimer = null;
+  let watchdogTimer = null;
+  let speechToken = 0;
 
   function initSpeechVoices() {
     if (!window.speechSynthesis) return;
@@ -213,6 +217,28 @@
     );
   }
 
+  function stopSpeech() {
+    speechToken++;
+    if (speakTimer) {
+      clearTimeout(speakTimer);
+      speakTimer = null;
+    }
+    if (watchdogTimer) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+    currentUtterance = null;
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      try {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // Bỏ qua lỗi trình duyệt khi hủy TTS
+      }
+    }
+  }
+
   function speakChinese(text, rate = 1.0, onEnd = null) {
     if (!window.speechSynthesis || !text) {
       if (typeof onEnd === "function") onEnd();
@@ -220,43 +246,62 @@
     }
 
     try {
-      // Hủy ngay lập tức bài đọc trước để chống dồn ứ âm thanh khi click nhanh liên tục
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-        window.speechSynthesis.cancel();
-      }
+      const wasActive = window.speechSynthesis.speaking || window.speechSynthesis.pending || Boolean(currentUtterance);
+      // Hủy ngay bài đọc trước & mọi timer tồn đọng để chống dồn tiếng khi bấm nhanh
+      stopSpeech();
+      const myToken = speechToken;
 
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
+      const startSpeak = () => {
+        if (myToken !== speechToken) return;
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
 
-      const utter = new SpeechSynthesisUtterance(text);
-      currentUtterance = utter; // Tham chiếu ngăn GC Chromium thu gom mid-speech
-      utter.lang = "zh-CN";
-      utter.rate = rate;
+        const utter = new SpeechSynthesisUtterance(text);
+        currentUtterance = utter; // Tham chiếu ngăn GC Chromium thu gom mid-speech
+        utter.lang = "zh-CN";
+        utter.rate = rate;
 
-      const voice = getBestChineseVoice();
-      if (voice) utter.voice = voice;
+        const voice = getBestChineseVoice();
+        if (voice) utter.voice = voice;
 
-      let finished = false;
-      const done = () => {
-        if (finished) return;
-        finished = true;
-        if (currentUtterance === utter) currentUtterance = null;
-        if (typeof onEnd === "function") onEnd();
+        let finished = false;
+        const done = () => {
+          if (finished) return;
+          finished = true;
+          if (watchdogTimer) {
+            clearTimeout(watchdogTimer);
+            watchdogTimer = null;
+          }
+          if (currentUtterance === utter) currentUtterance = null;
+          if (myToken === speechToken && typeof onEnd === "function") {
+            onEnd();
+          }
+        };
+
+        utter.onend = done;
+        utter.onerror = done;
+
+        // Watchdog timeout an toàn chống treo utterance trên một số trình duyệt
+        const safeDuration = Math.max(2000, Math.min(30000, (text.length * 400) / rate + 1200));
+        watchdogTimer = setTimeout(() => {
+          if (!finished && currentUtterance === utter) {
+            done();
+          }
+        }, safeDuration);
+
+        window.speechSynthesis.speak(utter);
       };
 
-      utter.onend = done;
-      utter.onerror = done;
-
-      // Watchdog timeout an toàn chống treo utterance trên một số trình duyệt
-      const safeDuration = Math.max(2000, Math.min(30000, (text.length * 400) / rate + 1200));
-      setTimeout(() => {
-        if (!finished && currentUtterance === utter) {
-          done();
-        }
-      }, safeDuration);
-
-      window.speechSynthesis.speak(utter);
+      // Chờ 30ms sau cancel() để engine Web Speech của Chromium không nuốt câu mới
+      if (wasActive) {
+        speakTimer = setTimeout(() => {
+          speakTimer = null;
+          startSpeak();
+        }, 30);
+      } else {
+        startSpeak();
+      }
     } catch (err) {
       console.warn("[TTS] Error:", err);
       if (typeof onEnd === "function") onEnd();
@@ -268,8 +313,13 @@
   // ============================================================
   function switchView(targetTab) {
     // Hủy âm thanh đang phát khi chuyển tab
-    if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
-      window.speechSynthesis.cancel();
+    stopSpeech();
+
+    // Dọn listener vẽ tay trên window nếu rời khỏi tab Từ điển
+    if (targetTab !== "dict" && window.__hwEndListener) {
+      window.removeEventListener("mouseup", window.__hwEndListener);
+      window.removeEventListener("touchend", window.__hwEndListener);
+      window.__hwEndListener = null;
     }
 
     if (appState.reading) appState.reading.isSpeaking = false;
@@ -617,6 +667,44 @@
   // ============================================================
   // 6. VIEW 2: STUDY (CHUNK RENDERING & HIGH PERFORMANCE VOCAB LIST)
   // ============================================================
+  function createVocabRowElement(word, isMastered) {
+    const itemEl = document.createElement("div");
+    itemEl.className = "glass-card px-4 py-3 rounded-2xl flex items-center gap-3.5 transition group";
+    itemEl.id = `vocab-row-${word.id}`;
+    const safeHanzi = String(word.hanzi || "").replace(/"/g, "&quot;");
+    itemEl.innerHTML = `
+      <button data-action="speak" data-text="${safeHanzi}" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0 hover:bg-gold/20 text-gold transition" title="Nghe phát âm">
+        <i data-lucide="volume-2" class="w-4 h-4"></i>
+      </button>
+      <div class="flex-1 min-w-0">
+        <div class="flex flex-wrap items-baseline gap-2">
+          <span class="hanzi text-2xl font-bold leading-none text-paper">${word.hanzi}</span>
+          <span class="text-xs sm:text-sm text-gold font-medium">${word.pinyin}</span>
+          ${word.pos ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-paper/60">${word.pos}</span>` : ""}
+        </div>
+        <p class="text-xs sm:text-sm text-paper/70 mt-1 line-clamp-2">${word.meaning}</p>
+      </div>
+      <button data-action="toggle-master" data-id="${word.id}" class="master-badge text-xs rounded-full px-3.5 py-1.5 border transition ${
+        isMastered
+          ? "border-emerald-500/60 bg-emerald-950/40 text-emerald-300 font-medium"
+          : "border-white/15 text-paper/50 hover:border-gold/40 hover:text-paper"
+      }">
+        ${isMastered ? "Đã thuộc" : "Chưa thuộc"}
+      </button>
+    `;
+    return itemEl;
+  }
+
+  function appendStudyChunk(listContainer, words, masteredSet) {
+    if (!listContainer || !words.length) return;
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      fragment.appendChild(createVocabRowElement(word, masteredSet.has(word.id)));
+    }
+    listContainer.appendChild(fragment);
+  }
+
   function renderStudy() {
     dom.crumb.textContent = "Học từ vựng";
     const topic = DataStore.getTopic(appState.selectedTopic);
@@ -631,7 +719,6 @@
     const allFiltered = getFilteredWords();
     appState.study.cachedWords = allFiltered;
 
-    // Reset renderedCount nếu từ khóa tìm kiếm hoặc lọc thay đổi
     if (appState.study.renderedCount < appState.study.chunkSize) {
       appState.study.renderedCount = appState.study.chunkSize;
     }
@@ -676,11 +763,11 @@
 
         <div class="flex items-center gap-2.5">
           ${quickAddBtnHtml}
-          <div class="text-xs text-paper/50 font-medium">
+          <div id="study-count-summary" class="text-xs text-paper/50 font-medium">
             ${
               appState.study.subMode === "passages"
                 ? `<span class="text-amber-300 font-bold">${passages.length}</span> bài khóa`
-                : `Hiển thị <span class="text-gold font-bold">${visibleChunk.length}</span> / ${allFiltered.length} từ`
+                : `Hiển thị <span id="study-visible-count" class="text-gold font-bold">${visibleChunk.length}</span> / ${allFiltered.length} từ`
             }
           </div>
         </div>
@@ -696,54 +783,24 @@
             </div>
 
             <!-- Load More Button -->
-            ${
-              currentCount < allFiltered.length
-                ? `<div class="mt-6 text-center">
-                    <button id="btn-load-more-words" class="glass-card hover:border-gold/60 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-gold inline-flex items-center gap-2 transition shadow-lg">
-                      <i data-lucide="chevron-down" class="w-4 h-4"></i> Tải thêm ${Math.min(appState.study.chunkSize, allFiltered.length - currentCount)} từ nữa...
-                    </button>
-                  </div>`
-                : ""
-            }
+            <div id="study-load-more-wrap" class="mt-6 text-center ${currentCount < allFiltered.length ? "" : "hidden"}">
+              <button id="btn-load-more-words" class="glass-card hover:border-gold/60 px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-gold inline-flex items-center gap-2 transition shadow-lg">
+                <i data-lucide="chevron-down" class="w-4 h-4"></i>
+                <span id="btn-load-more-label">Tải thêm ${Math.min(appState.study.chunkSize, allFiltered.length - currentCount)} từ nữa...</span>
+              </button>
+            </div>
           `
       }
     `;
 
     // Render using DocumentFragment for maximum DOM performance (< 10ms)
     const listContainer = document.getElementById("study-vocab-container");
+    const masteredSet = new Set(ProgressStore.getMasteredIds(appState.currentLevel));
     if (listContainer) {
       if (visibleChunk.length === 0) {
         listContainer.innerHTML = `<div class="p-8 text-center text-paper/50 glass-card rounded-2xl">Không tìm thấy từ vựng nào khớp bộ lọc.</div>`;
       } else {
-        const fragment = document.createDocumentFragment();
-        visibleChunk.forEach((word) => {
-          const isMastered = ProgressStore.isMastered(appState.currentLevel, word.id);
-          const itemEl = document.createElement("div");
-          itemEl.className = "glass-card px-4 py-3 rounded-2xl flex items-center gap-3.5 transition group";
-          itemEl.id = `vocab-row-${word.id}`;
-          itemEl.innerHTML = `
-            <button data-action="speak" data-text="${word.hanzi}" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0 hover:bg-gold/20 text-gold transition" title="Nghe phát âm">
-              <i data-lucide="volume-2" class="w-4 h-4"></i>
-            </button>
-            <div class="flex-1 min-w-0">
-              <div class="flex flex-wrap items-baseline gap-2">
-                <span class="hanzi text-2xl font-bold leading-none text-paper">${word.hanzi}</span>
-                <span class="text-xs sm:text-sm text-gold font-medium">${word.pinyin}</span>
-                ${word.pos ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-paper/60">${word.pos}</span>` : ""}
-              </div>
-              <p class="text-xs sm:text-sm text-paper/70 mt-1 line-clamp-2">${word.meaning}</p>
-            </div>
-            <button data-action="toggle-master" data-id="${word.id}" class="master-badge text-xs rounded-full px-3.5 py-1.5 border transition ${
-              isMastered
-                ? "border-emerald-500/60 bg-emerald-950/40 text-emerald-300 font-medium"
-                : "border-white/15 text-paper/50 hover:border-gold/40 hover:text-paper"
-            }">
-              ${isMastered ? "Đã thuộc" : "Chưa thuộc"}
-            </button>
-          `;
-          fragment.appendChild(itemEl);
-        });
-        listContainer.appendChild(fragment);
+        appendStudyChunk(listContainer, visibleChunk, masteredSet);
       }
     }
 
@@ -771,9 +828,26 @@
     const loadMoreBtn = document.getElementById("btn-load-more-words");
     if (loadMoreBtn) {
       loadMoreBtn.onclick = () => {
+        const prevCount = Math.min(appState.study.renderedCount, allFiltered.length);
         appState.study.renderedCount += appState.study.chunkSize;
-        renderStudy();
-        refreshIcons();
+        const nextCount = Math.min(appState.study.renderedCount, allFiltered.length);
+
+        if (nextCount > prevCount && listContainer) {
+          const latestMastered = new Set(ProgressStore.getMasteredIds(appState.currentLevel));
+          appendStudyChunk(listContainer, allFiltered.slice(prevCount, nextCount), latestMastered);
+          refreshIcons();
+        }
+
+        const visibleCountEl = document.getElementById("study-visible-count");
+        if (visibleCountEl) visibleCountEl.textContent = String(nextCount);
+
+        const wrapEl = document.getElementById("study-load-more-wrap");
+        const labelEl = document.getElementById("btn-load-more-label");
+        if (nextCount >= allFiltered.length) {
+          wrapEl?.classList.add("hidden");
+        } else if (labelEl) {
+          labelEl.textContent = `Tải thêm ${Math.min(appState.study.chunkSize, allFiltered.length - nextCount)} từ nữa...`;
+        }
       };
     }
 
@@ -2616,22 +2690,22 @@
         `;
       }
 
-      container.querySelectorAll("[data-speak-text]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          speakChinese(btn.dataset.speakText);
-        });
-      });
-
-      container.querySelectorAll("[data-practice-grammar]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const gId = Number(btn.dataset.practiceGrammar);
+      container.onclick = (e) => {
+        const speakBtn = e.target.closest("[data-speak-text]");
+        if (speakBtn) {
+          speakChinese(speakBtn.dataset.speakText);
+          return;
+        }
+        const practiceBtn = e.target.closest("[data-practice-grammar]");
+        if (practiceBtn) {
+          const gId = Number(practiceBtn.dataset.practiceGrammar);
           const item = GRAMMAR_DATA.find((x) => x.id === gId);
           if (item) {
             startSentenceModule(item);
             switchView("sentence");
           }
-        });
-      });
+        }
+      };
 
       refreshIcons();
     };
@@ -2640,10 +2714,14 @@
 
     const searchInput = document.getElementById("grammar-search-input");
     const clearBtn = document.getElementById("grammar-search-clear");
+    const debouncedGrammarSearch = debounce(() => {
+      renderGrammarContent();
+    }, 150);
+
     searchInput?.addEventListener("input", () => {
       gState.query = searchInput.value;
       clearBtn?.classList.toggle("hidden", !gState.query);
-      renderGrammarContent();
+      debouncedGrammarSearch();
     });
 
     clearBtn?.addEventListener("click", () => {
@@ -4976,6 +5054,11 @@
     const dictView = dom.views.dict || document.getElementById("view-dict");
     if (!dictView) return;
 
+    const prevInput = document.getElementById("dict-search-input");
+    const wasSearchFocused = document.activeElement && document.activeElement === prevInput;
+    const prevSelStart = wasSearchFocused ? prevInput.selectionStart : null;
+    const prevSelEnd = wasSearchFocused ? prevInput.selectionEnd : null;
+
     const d = appState.dict;
     const query = cleanSearchQuery(d.query || "");
     const hasQuery = Boolean(query);
@@ -5245,6 +5328,20 @@
     // GẮN SỰ KIỆN TƯƠNG TÁC
     initDictEventListeners(query, primaryWord);
     refreshIcons();
+
+    if (wasSearchFocused) {
+      const nextInput = document.getElementById("dict-search-input");
+      if (nextInput) {
+        nextInput.focus({ preventScroll: true });
+        if (prevSelStart !== null && prevSelEnd !== null && typeof nextInput.setSelectionRange === "function") {
+          try {
+            nextInput.setSelectionRange(prevSelStart, prevSelEnd);
+          } catch {
+            // Bỏ qua nếu loại input không hỗ trợ setSelectionRange
+          }
+        }
+      }
+    }
   }
 
   // --- SUBTAB 1: TỪ VỰNG CHI TIẾT & KẾT QUẢ KHỚP ---
@@ -6684,6 +6781,29 @@
     });
   }
 
+  function initMobileKeyboardSafeZone() {
+    if (window.visualViewport) {
+      let baseHeight = window.innerHeight;
+      const updateKeyboardState = () => {
+        if (window.innerHeight > baseHeight) baseHeight = window.innerHeight;
+        const isKeyboardOpen = window.visualViewport.height < baseHeight * 0.78;
+        document.body.classList.toggle("keyboard-open", isKeyboardOpen);
+      };
+      window.visualViewport.addEventListener("resize", updateKeyboardState);
+    }
+
+    document.addEventListener("focusin", (e) => {
+      if (window.innerWidth > 768) return;
+      const target = e.target;
+      if (!target || (target.tagName !== "INPUT" && target.tagName !== "TEXTAREA")) return;
+      if (target.closest(".mobile-safe-typing, .mobile-safe-sentence, .arcade-input-dock")) {
+        setTimeout(() => {
+          target.scrollIntoView({ block: "center", behavior: "smooth" });
+        }, 180);
+      }
+    });
+  }
+
   // ============================================================
   // 15. INITIALIZATION & GLOBAL LISTENERS
   // ============================================================
@@ -6763,6 +6883,7 @@
     // 5. Initialize Subsystems
     initBackupRestoreEngine();
     initMobileDrawerEvents();
+    initMobileKeyboardSafeZone();
     renderLevelList();
     switchView("home");
   }

@@ -1,7 +1,7 @@
 /**
  * HSK Lexis - Centralized Progress Storage Manager
  * Quản lý lưu trữ tiến độ học tập, từ yêu thích và thống kê các chế độ luyện tập.
- * Hỗ trợ đồng bộ hóa thời gian thực thông qua Event Dispatcher.
+ * Tối ưu: In-memory cache (tránh JSON.parse lặp lại), đồng bộ đa tab và chuẩn hóa levelId.
  */
 
 /**
@@ -21,96 +21,126 @@ const ProgressStore = (() => {
   const LEGACY_KEY = "hsk-progress-v1";
   const HSK3_SACH_KEY = "progress_hsk_3_sach";
   const HSK4_KEY = "progress_hsk_4";
+  const SEARCH_HISTORY_KEY = "hsk-search-history";
+  const DEFAULT_SEARCH_HISTORY = ["打", "起", "话", "工作", "朋友", "喜欢"];
+
+  let cachedState = null;
 
   function normalizeLevelId(levelId) {
     if (String(levelId) === "hsk3_sach") return "hsk3_sach";
-    return Number(levelId) || 1;
+    const num = Number(levelId);
+    return Number.isFinite(num) && num > 0 ? num : 1;
+  }
+
+  function normalizeStat(stat) {
+    if (!stat || typeof stat !== "object") {
+      return { correct: 0, total: 0, lastScore: null };
+    }
+    return {
+      correct: Number(stat.correct) || 0,
+      total: Number(stat.total) || 0,
+      lastScore: typeof stat.lastScore === "number" ? stat.lastScore : null,
+    };
+  }
+
+  function emptyLevel() {
+    return {
+      mastered: {},
+      favorites: {},
+      quiz: { correct: 0, total: 0, lastScore: null },
+      sentence: { correct: 0, total: 0, lastScore: null },
+      listening: { correct: 0, total: 0, lastScore: null },
+      reading: { completed: {}, count: 0 },
+      typing: { correct: 0, total: 0, lastScore: null },
+    };
   }
 
   function normalizeLevelData(lvl) {
     const base = emptyLevel();
     if (!lvl || typeof lvl !== "object") return base;
+
     base.mastered = lvl.mastered && typeof lvl.mastered === "object" ? { ...lvl.mastered } : {};
     base.favorites = lvl.favorites && typeof lvl.favorites === "object" ? { ...lvl.favorites } : {};
-    base.quiz = lvl.quiz || { correct: 0, total: 0, lastScore: null };
-    base.sentence = lvl.sentence || { correct: 0, total: 0, lastScore: null };
-    base.listening = lvl.listening || { correct: 0, total: 0, lastScore: null };
-    base.reading =
-      lvl.reading && typeof lvl.reading === "object"
-        ? {
-            completed:
-              lvl.reading.completed && typeof lvl.reading.completed === "object"
-                ? { ...lvl.reading.completed }
-                : {},
-            count: Number(lvl.reading.count) || 0,
-          }
-        : { completed: {}, count: 0 };
-    if (typeof base.reading.count !== "number") {
-      base.reading.count = Object.keys(base.reading.completed).length;
+    base.quiz = normalizeStat(lvl.quiz);
+    base.sentence = normalizeStat(lvl.sentence);
+    base.listening = normalizeStat(lvl.listening);
+    base.typing = normalizeStat(lvl.typing);
+
+    if (lvl.reading && typeof lvl.reading === "object") {
+      const completed =
+        lvl.reading.completed && typeof lvl.reading.completed === "object" ? { ...lvl.reading.completed } : {};
+      const count =
+        typeof lvl.reading.count === "number" && Number.isFinite(lvl.reading.count)
+          ? lvl.reading.count
+          : Object.keys(completed).length;
+      base.reading = { completed, count };
     }
-    base.typing = lvl.typing || { correct: 0, total: 0, lastScore: null };
+
     return base;
   }
 
-  const emptyLevel = () => ({
-    mastered: {},
-    favorites: {},
-    quiz: { correct: 0, total: 0, lastScore: null },
-    sentence: { correct: 0, total: 0, lastScore: null },
-    listening: { correct: 0, total: 0, lastScore: null },
-    reading: { completed: {}, count: 0 },
-    typing: { correct: 0, total: 0, lastScore: null },
-  });
+  function safeParseJson(raw, fallback = null) {
+    if (!raw || typeof raw !== "string") return fallback;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
 
-  // Đọc dữ liệu với try-catch an toàn và tự động migrate từ phiên bản cũ
+  // Đọc dữ liệu với bộ nhớ đệm in-memory + try-catch an toàn và tự động migrate từ v1
   function read() {
+    if (cachedState) return cachedState;
+
     try {
       let raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        // Kiểm tra xem có dữ liệu từ phiên bản v1 cũ không
         const legacyRaw = localStorage.getItem(LEGACY_KEY);
         if (legacyRaw) {
           raw = legacyRaw;
-          // Tự động sao lưu sang key mới
-          localStorage.setItem(STORAGE_KEY, legacyRaw);
+          try {
+            localStorage.setItem(STORAGE_KEY, legacyRaw);
+          } catch {
+            // Bỏ qua nếu bộ nhớ đầy khi migrate
+          }
         }
       }
 
-      const parsed = raw ? JSON.parse(raw) : {};
-      const state = {
-        currentLevel: String(parsed.currentLevel) === "hsk3_sach" ? "hsk3_sach" : Number(parsed.currentLevel) || 1,
-        levels: parsed.levels && typeof parsed.levels === "object" ? parsed.levels : {},
-      };
+      const parsed = safeParseJson(raw, {}) || {};
+      const rawLevels = parsed.levels && typeof parsed.levels === "object" ? parsed.levels : {};
+      const normalizedLevels = {};
+
+      for (const [lvlId, lvlData] of Object.entries(rawLevels)) {
+        normalizedLevels[String(normalizeLevelId(lvlId))] = normalizeLevelData(lvlData);
+      }
 
       // Đọc tiến độ riêng của HSK 3 (Sách 492 từ) từ key độc lập
-      const sachRaw = localStorage.getItem(HSK3_SACH_KEY);
-      if (sachRaw) {
-        try {
-          state.levels["hsk3_sach"] = normalizeLevelData(JSON.parse(sachRaw));
-        } catch (e) {
-          console.warn("[ProgressStore] Lỗi đọc dữ liệu progress_hsk_3_sach:", e);
-        }
+      const sachParsed = safeParseJson(localStorage.getItem(HSK3_SACH_KEY), null);
+      if (sachParsed) {
+        normalizedLevels["hsk3_sach"] = normalizeLevelData(sachParsed);
       }
 
       // Đọc tiến độ riêng của HSK 4 từ key độc lập (progress_hsk_4)
-      const hsk4Raw = localStorage.getItem(HSK4_KEY);
-      if (hsk4Raw) {
-        try {
-          state.levels["4"] = normalizeLevelData(JSON.parse(hsk4Raw));
-        } catch (e) {
-          console.warn("[ProgressStore] Lỗi đọc dữ liệu progress_hsk_4:", e);
-        }
+      const hsk4Parsed = safeParseJson(localStorage.getItem(HSK4_KEY), null);
+      if (hsk4Parsed) {
+        normalizedLevels["4"] = normalizeLevelData(hsk4Parsed);
       }
 
-      return state;
+      cachedState = {
+        currentLevel: normalizeLevelId(parsed.currentLevel),
+        levels: normalizedLevels,
+      };
+      return cachedState;
     } catch (err) {
       console.warn("[ProgressStore] Lỗi đọc dữ liệu localStorage:", err);
-      return { currentLevel: 1, levels: {} };
+      cachedState = { currentLevel: 1, levels: {} };
+      return cachedState;
     }
   }
 
   // Ghi dữ liệu an toàn với try-catch (chống lỗi QuotaExceededError)
   function write(state) {
+    cachedState = state;
     try {
       const levelsCopy = { ...(state.levels || {}) };
       if (levelsCopy["hsk3_sach"]) {
@@ -124,32 +154,35 @@ const ProgressStore = (() => {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          currentLevel: state.currentLevel,
+          currentLevel: normalizeLevelId(state.currentLevel),
           levels: levelsCopy,
         })
       );
+      return true;
     } catch (err) {
       console.error("[ProgressStore] Không thể lưu vào localStorage:", err);
+      return false;
     }
   }
 
   // Đảm bảo cấu trúc dữ liệu của một cấp độ luôn đầy đủ các trường
   function ensureLevel(state, levelId) {
-    const id = String(levelId);
+    const id = String(normalizeLevelId(levelId));
     if (!state.levels[id]) {
       state.levels[id] = emptyLevel();
+    } else {
+      const lvl = state.levels[id];
+      if (!lvl.mastered || typeof lvl.mastered !== "object") lvl.mastered = {};
+      if (!lvl.favorites || typeof lvl.favorites !== "object") lvl.favorites = {};
+      if (!lvl.quiz) lvl.quiz = { correct: 0, total: 0, lastScore: null };
+      if (!lvl.sentence) lvl.sentence = { correct: 0, total: 0, lastScore: null };
+      if (!lvl.listening) lvl.listening = { correct: 0, total: 0, lastScore: null };
+      if (!lvl.reading || typeof lvl.reading !== "object") lvl.reading = { completed: {}, count: 0 };
+      if (!lvl.reading.completed || typeof lvl.reading.completed !== "object") lvl.reading.completed = {};
+      if (typeof lvl.reading.count !== "number") lvl.reading.count = Object.keys(lvl.reading.completed).length;
+      if (!lvl.typing) lvl.typing = { correct: 0, total: 0, lastScore: null };
     }
-    const lvl = state.levels[id];
-    if (!lvl.mastered || typeof lvl.mastered !== "object") lvl.mastered = {};
-    if (!lvl.favorites || typeof lvl.favorites !== "object") lvl.favorites = {};
-    if (!lvl.quiz) lvl.quiz = { correct: 0, total: 0, lastScore: null };
-    if (!lvl.sentence) lvl.sentence = { correct: 0, total: 0, lastScore: null };
-    if (!lvl.listening) lvl.listening = { correct: 0, total: 0, lastScore: null };
-    if (!lvl.reading) lvl.reading = { completed: {}, count: 0 };
-    if (!lvl.reading.completed || typeof lvl.reading.completed !== "object") lvl.reading.completed = {};
-    if (typeof lvl.reading.count !== "number") lvl.reading.count = Object.keys(lvl.reading.completed).length;
-    if (!lvl.typing) lvl.typing = { correct: 0, total: 0, lastScore: null };
-    return lvl;
+    return state.levels[id];
   }
 
   // Bắn CustomEvent để đồng bộ ngay lập tức cho Sidebar và các thành phần khác
@@ -162,9 +195,37 @@ const ProgressStore = (() => {
           })
         );
       }
-    } catch (e) {
+    } catch {
       // Bỏ qua nếu môi trường không hỗ trợ CustomEvent
     }
+  }
+
+  function recordPracticeStat(levelId, key, correct, total) {
+    const state = read();
+    const normId = normalizeLevelId(levelId);
+    const level = ensureLevel(state, normId);
+    const stat = level[key];
+    stat.correct += Number(correct) || 0;
+    stat.total += Number(total) || 0;
+    stat.lastScore = total ? Math.round((correct / total) * 100) : 0;
+    write(state);
+    emitChange(key, { levelId: normId, ...stat });
+    return stat;
+  }
+
+  function getPracticeStat(levelId, key) {
+    const state = read();
+    return ensureLevel(state, levelId)[key] || { correct: 0, total: 0, lastScore: null };
+  }
+
+  // Đồng bộ cache khi có tab khác cập nhật localStorage
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", (e) => {
+      if (e.key === STORAGE_KEY || e.key === HSK3_SACH_KEY || e.key === HSK4_KEY) {
+        cachedState = null;
+        emitChange("external-sync");
+      }
+    });
   }
 
   return {
@@ -187,7 +248,8 @@ const ProgressStore = (() => {
 
     setMastered(levelId, wordId, mastered) {
       const state = read();
-      const level = ensureLevel(state, levelId);
+      const normId = normalizeLevelId(levelId);
+      const level = ensureLevel(state, normId);
       const key = String(wordId);
       if (mastered) {
         level.mastered[key] = true;
@@ -195,7 +257,7 @@ const ProgressStore = (() => {
         delete level.mastered[key];
       }
       write(state);
-      emitChange("mastered", { levelId: Number(levelId), wordId: Number(wordId), mastered: Boolean(mastered) });
+      emitChange("mastered", { levelId: normId, wordId: Number(wordId), mastered: Boolean(mastered) });
     },
 
     toggleMastered(levelId, wordId) {
@@ -211,11 +273,13 @@ const ProgressStore = (() => {
     },
 
     countMastered(levelId, words) {
-      if (!Array.isArray(words)) return 0;
-      const ids = new Set(this.getMasteredIds(levelId));
+      if (!Array.isArray(words) || words.length === 0) return 0;
+      const state = read();
+      const level = ensureLevel(state, levelId);
+      const mastered = level.mastered;
       let count = 0;
       for (let i = 0; i < words.length; i++) {
-        if (ids.has(words[i].id)) count++;
+        if (mastered[String(words[i].id)]) count++;
       }
       return count;
     },
@@ -228,7 +292,8 @@ const ProgressStore = (() => {
 
     toggleFavorite(levelId, wordId) {
       const state = read();
-      const level = ensureLevel(state, levelId);
+      const normId = normalizeLevelId(levelId);
+      const level = ensureLevel(state, normId);
       const key = String(wordId);
       const next = !level.favorites[key];
       if (next) {
@@ -237,67 +302,44 @@ const ProgressStore = (() => {
         delete level.favorites[key];
       }
       write(state);
-      emitChange("favorite", { levelId: Number(levelId), wordId: Number(wordId), favorite: next });
+      emitChange("favorite", { levelId: normId, wordId: Number(wordId), favorite: next });
       return next;
     },
 
     recordQuiz(levelId, correct, total) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
-      level.quiz.correct += correct;
-      level.quiz.total += total;
-      level.quiz.lastScore = total ? Math.round((correct / total) * 100) : 0;
-      write(state);
-      emitChange("quiz", { levelId: Number(levelId), ...level.quiz });
-      return level.quiz;
+      return recordPracticeStat(levelId, "quiz", correct, total);
     },
 
     getQuizStats(levelId) {
-      const state = read();
-      return ensureLevel(state, levelId).quiz;
+      return getPracticeStat(levelId, "quiz");
     },
 
     recordSentence(levelId, correct, total) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
-      level.sentence.correct += correct;
-      level.sentence.total += total;
-      level.sentence.lastScore = total ? Math.round((correct / total) * 100) : 0;
-      write(state);
-      emitChange("sentence", { levelId: Number(levelId), ...level.sentence });
-      return level.sentence;
+      return recordPracticeStat(levelId, "sentence", correct, total);
     },
 
     getSentenceStats(levelId) {
-      const state = read();
-      return ensureLevel(state, levelId).sentence;
+      return getPracticeStat(levelId, "sentence");
     },
 
     recordListening(levelId, correct, total) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
-      level.listening.correct += correct;
-      level.listening.total += total;
-      level.listening.lastScore = total ? Math.round((correct / total) * 100) : 0;
-      write(state);
-      emitChange("listening", { levelId: Number(levelId), ...level.listening });
-      return level.listening;
+      return recordPracticeStat(levelId, "listening", correct, total);
     },
 
     getListeningStats(levelId) {
-      const state = read();
-      return ensureLevel(state, levelId).listening || { correct: 0, total: 0, lastScore: null };
+      return getPracticeStat(levelId, "listening");
     },
 
     recordReading(levelId, readingId) {
       const state = read();
-      const level = ensureLevel(state, levelId);
+      const normId = normalizeLevelId(levelId);
+      const level = ensureLevel(state, normId);
       const key = String(readingId);
       if (!level.reading.completed[key]) {
         level.reading.completed[key] = true;
         level.reading.count = Object.keys(level.reading.completed).length;
         write(state);
-        emitChange("reading", { levelId: Number(levelId), ...level.reading });
+        emitChange("reading", { levelId: normId, ...level.reading });
       }
       return level.reading;
     },
@@ -314,26 +356,19 @@ const ProgressStore = (() => {
     },
 
     recordTyping(levelId, correct, total) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
-      level.typing.correct += correct;
-      level.typing.total += total;
-      level.typing.lastScore = total ? Math.round((correct / total) * 100) : 0;
-      write(state);
-      emitChange("typing", { levelId: Number(levelId), ...level.typing });
-      return level.typing;
+      return recordPracticeStat(levelId, "typing", correct, total);
     },
 
     getTypingStats(levelId) {
-      const state = read();
-      return ensureLevel(state, levelId).typing || { correct: 0, total: 0, lastScore: null };
+      return getPracticeStat(levelId, "typing");
     },
 
     resetLevel(levelId) {
       const state = read();
-      state.levels[String(levelId)] = emptyLevel();
+      const normId = normalizeLevelId(levelId);
+      state.levels[String(normId)] = emptyLevel();
       write(state);
-      emitChange("reset", { levelId: Number(levelId) });
+      emitChange("reset", { levelId: normId });
     },
 
     exportProgress() {
@@ -359,7 +394,7 @@ const ProgressStore = (() => {
 
     importProgress(jsonInput) {
       try {
-        let parsed = typeof jsonInput === "string" ? JSON.parse(jsonInput) : jsonInput;
+        const parsed = typeof jsonInput === "string" ? JSON.parse(jsonInput) : jsonInput;
         if (!parsed || typeof parsed !== "object") {
           return { success: false, error: "Dữ liệu JSON không hợp lệ." };
         }
@@ -368,29 +403,12 @@ const ProgressStore = (() => {
           return { success: false, error: "Tệp sao lưu thiếu cấu trúc dữ liệu các cấp độ (levels)." };
         }
         const cleanState = {
-          currentLevel: String(stateData.currentLevel) === "hsk3_sach" ? "hsk3_sach" : Number(stateData.currentLevel) || 1,
+          currentLevel: normalizeLevelId(stateData.currentLevel),
           levels: {},
         };
         for (const [lvlId, lvlData] of Object.entries(stateData.levels)) {
           if (lvlData && typeof lvlData === "object") {
-            cleanState.levels[String(lvlId)] = {
-              mastered: lvlData.mastered && typeof lvlData.mastered === "object" ? { ...lvlData.mastered } : {},
-              favorites: lvlData.favorites && typeof lvlData.favorites === "object" ? { ...lvlData.favorites } : {},
-              quiz: lvlData.quiz || { correct: 0, total: 0, lastScore: null },
-              sentence: lvlData.sentence || { correct: 0, total: 0, lastScore: null },
-              listening: lvlData.listening || { correct: 0, total: 0, lastScore: null },
-              reading:
-                lvlData.reading && typeof lvlData.reading === "object"
-                  ? {
-                      completed:
-                        lvlData.reading.completed && typeof lvlData.reading.completed === "object"
-                          ? { ...lvlData.reading.completed }
-                          : {},
-                      count: Number(lvlData.reading.count) || 0,
-                    }
-                  : { completed: {}, count: 0 },
-              typing: lvlData.typing || { correct: 0, total: 0, lastScore: null },
-            };
+            cleanState.levels[String(normalizeLevelId(lvlId))] = normalizeLevelData(lvlData);
           }
         }
         write(cleanState);
@@ -404,32 +422,26 @@ const ProgressStore = (() => {
     // ================= TỪ ĐIỂN: LỊCH SỬ TRA CỨU & THẺ TỪ CỦA TÔI =================
     getSearchHistory() {
       try {
-        const defaultList = ["打", "起", "话", "工作", "朋友", "喜欢"];
-        const raw = localStorage.getItem("hsk-search-history");
-        if (!raw) return defaultList;
+        const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
+        if (!raw) return [...DEFAULT_SEARCH_HISTORY];
         const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return defaultList;
+        if (!Array.isArray(parsed)) return [...DEFAULT_SEARCH_HISTORY];
 
-        // Tự động làm sạch các mục bị dính dấu câu (。, ., ?, ,...) đã lưu trong localStorage
         const cleaned = [];
         let modified = false;
         for (const item of parsed) {
           const c = cleanSearchQuery(item);
-          if (c) {
-            if (!cleaned.includes(c)) {
-              cleaned.push(c);
-            }
+          if (c && !cleaned.includes(c)) {
+            cleaned.push(c);
           }
-          if (c !== item) {
-            modified = true;
-          }
+          if (c !== item) modified = true;
         }
         if (modified || cleaned.length !== parsed.length) {
-          localStorage.setItem("hsk-search-history", JSON.stringify(cleaned));
+          localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(cleaned));
         }
-        return cleaned.length > 0 ? cleaned : defaultList;
+        return cleaned.length > 0 ? cleaned : [...DEFAULT_SEARCH_HISTORY];
       } catch {
-        return ["打", "起", "话", "工作", "朋友"];
+        return [...DEFAULT_SEARCH_HISTORY];
       }
     },
 
@@ -441,7 +453,7 @@ const ProgressStore = (() => {
         let history = this.getSearchHistory().filter((x) => x !== clean);
         history.unshift(clean);
         if (history.length > 15) history = history.slice(0, 15);
-        localStorage.setItem("hsk-search-history", JSON.stringify(history));
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
       } catch (e) {
         console.warn("[DictStore] Failed to save search history:", e);
       }
@@ -450,8 +462,8 @@ const ProgressStore = (() => {
     removeSearchHistory(term) {
       try {
         const clean = cleanSearchQuery(term);
-        let history = this.getSearchHistory().filter((x) => x !== clean && x !== term);
-        localStorage.setItem("hsk-search-history", JSON.stringify(history));
+        const history = this.getSearchHistory().filter((x) => x !== clean && x !== term);
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
         return history;
       } catch {
         return [];
@@ -460,19 +472,28 @@ const ProgressStore = (() => {
 
     clearSearchHistory() {
       try {
-        localStorage.removeItem("hsk-search-history");
-      } catch (e) {}
+        localStorage.removeItem(SEARCH_HISTORY_KEY);
+      } catch {
+        // ignore
+      }
     },
 
     getAllFavorites() {
       const state = read();
       const favList = [];
-      for (const [lvlId, lvlData] of Object.entries(state.levels)) {
-        if (lvlData && lvlData.favorites) {
-          for (const wordId of Object.keys(lvlData.favorites)) {
-            if (lvlData.favorites[wordId]) {
-              const word = DataStore.getVocabById(Number(wordId));
-              if (word) favList.push(word);
+      const seenIds = new Set();
+      if (typeof DataStore === "undefined") return favList;
+
+      for (const lvlData of Object.values(state.levels)) {
+        if (!lvlData || !lvlData.favorites) continue;
+        for (const wordId of Object.keys(lvlData.favorites)) {
+          if (lvlData.favorites[wordId]) {
+            const numId = Number(wordId);
+            if (seenIds.has(numId)) continue;
+            const word = DataStore.getVocabById(numId);
+            if (word) {
+              seenIds.add(numId);
+              favList.push(word);
             }
           }
         }
