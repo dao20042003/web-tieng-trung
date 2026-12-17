@@ -27,7 +27,7 @@ const ProgressStore = (() => {
   let cachedState = null;
 
   function normalizeLevelId(levelId) {
-    if (String(levelId) === "hsk3_sach") return "hsk3_sach";
+    if (String(levelId) === "hsk3_sach") return 3;
     const num = Number(levelId);
     return Number.isFinite(num) && num > 0 ? num : 1;
   }
@@ -114,10 +114,16 @@ const ProgressStore = (() => {
         normalizedLevels[String(normalizeLevelId(lvlId))] = normalizeLevelData(lvlData);
       }
 
-      // Đọc tiến độ riêng của HSK 3 (Sách 492 từ) từ key độc lập
+      // Tự động migrate tiến độ HSK 3.1 cũ (progress_hsk_3_sach) sang HSK 3 ("3") nếu có
       const sachParsed = safeParseJson(localStorage.getItem(HSK3_SACH_KEY), null);
       if (sachParsed) {
-        normalizedLevels["hsk3_sach"] = normalizeLevelData(sachParsed);
+        const migrated = normalizeLevelData(sachParsed);
+        const existing3 = normalizedLevels["3"];
+        if (existing3) {
+          Object.assign(migrated.mastered, existing3.mastered, migrated.mastered);
+          Object.assign(migrated.favorites, existing3.favorites, migrated.favorites);
+        }
+        normalizedLevels["3"] = migrated;
       }
 
       // Đọc tiến độ riêng của HSK 4 từ key độc lập (progress_hsk_4)

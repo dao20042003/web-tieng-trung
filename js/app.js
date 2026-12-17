@@ -459,7 +459,7 @@
   }
 
   function handleLevelChange(levelId) {
-    const nextLevel = String(levelId) === "hsk3_sach" ? "hsk3_sach" : Number(levelId);
+    const nextLevel = String(levelId) === "hsk3_sach" ? 3 : Number(levelId);
     if (nextLevel === appState.currentLevel) return;
 
     appState.currentLevel = nextLevel;
@@ -1825,9 +1825,12 @@
 
     dom.views.listening.innerHTML = `
       <div class="max-w-2xl mx-auto">
-        <div class="flex items-center justify-between text-xs text-paper/60 mb-2">
-          <span>Câu ${listen.index + 1} / ${listen.items.length}</span>
-          <span class="text-sky-400 font-medium">${listen.correct} câu đúng</span>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          ${createTopicSelectHtml("text-xs py-1.5")}
+          <div class="flex items-center gap-3 text-xs text-paper/60">
+            <span>Câu ${listen.index + 1} / ${listen.items.length}</span>
+            <span class="text-sky-400 font-medium">${listen.correct} câu đúng</span>
+          </div>
         </div>
         <div class="progress-bar mb-6">
           <span style="width: ${progressPct}%"></span>
@@ -1891,6 +1894,13 @@
         </div>
       </div>
     `;
+
+    dom.views.listening.querySelector(".topic-dropdown")?.addEventListener("change", (e) => {
+      appState.selectedTopic = e.target.value;
+      startListeningModule();
+      renderListening();
+      refreshIcons();
+    });
 
     document.getElementById("listen-main-speaker")?.addEventListener("click", () => {
       playCurrentListeningAudio();
@@ -2062,9 +2072,6 @@
       pool = getSentencesForGrammar(activeGrammar);
     } else {
       pool = DataStore.getSentences({ level: appState.currentLevel });
-      if (!pool.length && appState.currentLevel === "hsk3_sach") {
-        pool = DataStore.getSentences({ level: 3 });
-      }
     }
 
     const count = Math.min(20, pool.length);
@@ -3441,7 +3448,7 @@
   // ============================================================
   function renderArcadeLobby() {
     const t = appState.typing;
-    const isAllLevels = t.selectedLevels.length >= 5;
+    const isAllLevels = t.selectedLevels.length >= 4;
 
     dom.views.typing.innerHTML = `
       <div class="arcade-container flex flex-col justify-between p-4 sm:p-6 md:p-8 animate-fade-in relative">
@@ -3470,13 +3477,13 @@
             <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${isAllLevels ? "is-active" : ""}" data-lobby-level="all">
               Tất cả HSK
             </button>
-            ${[1, 2, 3, "hsk3_sach", 4]
+            ${[1, 2, 3, 4]
               .map(
                 (lvl) => `
                 <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${
                   t.selectedLevels.includes(lvl) && !isAllLevels ? "is-active" : ""
                 }" data-lobby-level="${lvl}">
-                  ${lvl === "hsk3_sach" ? "HSK 3.1" : `HSK ${lvl}`}
+                  HSK ${lvl}
                 </button>
               `
               )
@@ -3594,9 +3601,9 @@
       btn.addEventListener("click", () => {
         const lvl = btn.dataset.lobbyLevel;
         if (lvl === "all") {
-          t.selectedLevels = [1, 2, 3, "hsk3_sach", 4];
+          t.selectedLevels = [1, 2, 3, 4];
         } else {
-          t.selectedLevels = [lvl === "hsk3_sach" ? "hsk3_sach" : Number(lvl)];
+          t.selectedLevels = [Number(lvl)];
         }
         t.selectedTopic = "all";
         renderArcadeLobby();
