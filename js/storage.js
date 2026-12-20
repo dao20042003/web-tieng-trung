@@ -1,46 +1,80 @@
 /**
- * HSK Lexis - Centralized Progress Storage Manager
- * Quản lý lưu trữ tiến độ học tập, từ yêu thích và thống kê các chế độ luyện tập.
- * Tối ưu: In-memory cache (tránh JSON.parse lặp lại), đồng bộ đa tab và chuẩn hóa levelId.
+ * HSK Lexis - Input Normalization & Per-Level Storage Layer
+ * - Hàm chuẩn hóa từ khóa duy nhất: normalizeSearchKeyword (alias cleanSearchQuery)
+ * - Tự động dọn dữ liệu bẩn trong lịch sử tra cứu & khóa cũ của localStorage khi khởi động
+ * - Lưu trữ tiến độ độc lập theo từng cấp: progress_hsk_{level} (mở rộng HSK 1, 2, 3, 4, 5, 6+ không cần sửa UI)
  */
+
+const EDGE_PUNCTUATION_RE =
+  /^[。，！？、；：…—–～~.,!?;:"'“”‘’()（）\[\]【】《》〈〉{}<>\/\\|\-+\s]+|[。，！？、；：…—–～~.,!?;:"'“”‘’()（）\[\]【】《》〈〉{}<>\/\\|\-+\s]+$/g;
 
 /**
- * Chuẩn hóa từ khóa tìm kiếm: loại bỏ khoảng trắng và toàn bộ dấu câu tiếng Trung & tiếng Anh ở 2 đầu
+ * Hàm chuẩn hóa từ khóa duy nhất cho toàn bộ ứng dụng:
+ * áp dụng cho ô tìm kiếm chính, lịch sử "Tra cứu gần đây", nhận diện giọng nói (Voice) và bảng vẽ viết tay (Handwriting).
  */
-function cleanSearchQuery(text) {
-  if (!text || typeof text !== "string") return "";
-  return text
-    .replace(/^[。，！？、.,!?;:"'“”‘’()（）\[\]【】\s]+/g, "")
-    .replace(/[。，！？、.,!?;:"'“”‘’()（）\[\]【】\s]+$/g, "")
+function normalizeSearchKeyword(raw) {
+  if (raw == null || typeof raw !== "string") return "";
+  return raw
+    .normalize("NFC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(EDGE_PUNCTUATION_RE, "")
+    .replace(/\s+/g, " ")
     .trim();
 }
-window.cleanSearchQuery = cleanSearchQuery;
+
+// Giữ alias cleanSearchQuery để tương thích ngược tuyệt đối
+const cleanSearchQuery = normalizeSearchKeyword;
+if (typeof window !== "undefined") {
+  window.normalizeSearchKeyword = normalizeSearchKeyword;
+  window.cleanSearchQuery = normalizeSearchKeyword;
+}
 
 const ProgressStore = (() => {
-  const STORAGE_KEY = "hsk-progress-v2";
-  const LEGACY_KEY = "hsk-progress-v1";
-  const HSK3_SACH_KEY = "progress_hsk_3_sach";
-  const HSK4_KEY = "progress_hsk_4";
+  const LEVEL_KEY_PREFIX = "progress_hsk_";
+  const META_KEY = "hsk_progress_meta";
   const SEARCH_HISTORY_KEY = "hsk-search-history";
+  const LEGACY_HISTORY_KEYS = ["hsk_search_history", "dict_search_history"];
+  const LEGACY_BLOB_V2_KEY = "hsk-progress-v2";
+  const LEGACY_BLOB_V1_KEY = "hsk-progress-v1";
+  const LEGACY_HSK3_SACH_KEY = "progress_hsk_3_sach";
+
+  const MAX_SEARCH_HISTORY = 15;
   const DEFAULT_SEARCH_HISTORY = ["打", "起", "话", "工作", "朋友", "喜欢"];
 
-  let cachedState = null;
+  let metaCache = null;
+  const levelCache = new Map();
+  let migrated = false;
 
   function normalizeLevelId(levelId) {
     if (String(levelId) === "hsk3_sach") return 3;
-    const num = Number(levelId);
-    return Number.isFinite(num) && num > 0 ? num : 1;
+    const match = String(levelId ?? "").match(/(\d+)/);
+    const num = match ? Number(match[1]) : Number(levelId);
+    return Number.isInteger(num) && num > 0 ? num : 1;
+  }
+
+  function getLevelStorageKey(levelId) {
+    return `${LEVEL_KEY_PREFIX}${normalizeLevelId(levelId)}`;
+  }
+
+  function safeParseJson(raw, fallback = null) {
+    if (!raw || typeof raw !== "string") return fallback;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
   }
 
   function normalizeStat(stat) {
     if (!stat || typeof stat !== "object") {
       return { correct: 0, total: 0, lastScore: null };
     }
-    return {
-      correct: Number(stat.correct) || 0,
-      total: Number(stat.total) || 0,
-      lastScore: typeof stat.lastScore === "number" ? stat.lastScore : null,
-    };
+    const correct = Math.max(0, Number(stat.correct) || 0);
+    const total = Math.max(0, Number(stat.total) || 0);
+    const lastScore =
+      typeof stat.lastScore === "number" && Number.isFinite(stat.lastScore) ? stat.lastScore : null;
+    return { correct, total, lastScore };
   }
 
   function emptyLevel() {
@@ -55,143 +89,290 @@ const ProgressStore = (() => {
     };
   }
 
+  function normalizeBoolMap(mapObj) {
+    const clean = {};
+    if (!mapObj || typeof mapObj !== "object") return clean;
+    for (const [k, v] of Object.entries(mapObj)) {
+      if (v && k !== "" && k !== "undefined" && k !== "null") {
+        clean[String(k)] = true;
+      }
+    }
+    return clean;
+  }
+
   function normalizeLevelData(lvl) {
     const base = emptyLevel();
     if (!lvl || typeof lvl !== "object") return base;
 
-    base.mastered = lvl.mastered && typeof lvl.mastered === "object" ? { ...lvl.mastered } : {};
-    base.favorites = lvl.favorites && typeof lvl.favorites === "object" ? { ...lvl.favorites } : {};
+    base.mastered = normalizeBoolMap(lvl.mastered);
+    base.favorites = normalizeBoolMap(lvl.favorites);
     base.quiz = normalizeStat(lvl.quiz);
     base.sentence = normalizeStat(lvl.sentence);
     base.listening = normalizeStat(lvl.listening);
     base.typing = normalizeStat(lvl.typing);
 
     if (lvl.reading && typeof lvl.reading === "object") {
-      const completed =
-        lvl.reading.completed && typeof lvl.reading.completed === "object" ? { ...lvl.reading.completed } : {};
-      const count =
-        typeof lvl.reading.count === "number" && Number.isFinite(lvl.reading.count)
-          ? lvl.reading.count
-          : Object.keys(completed).length;
-      base.reading = { completed, count };
+      const completed = normalizeBoolMap(lvl.reading.completed);
+      base.reading = {
+        completed,
+        count: Object.keys(completed).length,
+      };
     }
 
     return base;
   }
 
-  function safeParseJson(raw, fallback = null) {
-    if (!raw || typeof raw !== "string") return fallback;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return fallback;
-    }
-  }
-
-  // Đọc dữ liệu với bộ nhớ đệm in-memory + try-catch an toàn và tự động migrate từ v1
-  function read() {
-    if (cachedState) return cachedState;
-
-    try {
-      let raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        const legacyRaw = localStorage.getItem(LEGACY_KEY);
-        if (legacyRaw) {
-          raw = legacyRaw;
-          try {
-            localStorage.setItem(STORAGE_KEY, legacyRaw);
-          } catch {
-            // Bỏ qua nếu bộ nhớ đầy khi migrate
-          }
-        }
-      }
-
-      const parsed = safeParseJson(raw, {}) || {};
-      const rawLevels = parsed.levels && typeof parsed.levels === "object" ? parsed.levels : {};
-      const normalizedLevels = {};
-
-      for (const [lvlId, lvlData] of Object.entries(rawLevels)) {
-        normalizedLevels[String(normalizeLevelId(lvlId))] = normalizeLevelData(lvlData);
-      }
-
-      // Tự động migrate tiến độ HSK 3.1 cũ (progress_hsk_3_sach) sang HSK 3 ("3") nếu có
-      const sachParsed = safeParseJson(localStorage.getItem(HSK3_SACH_KEY), null);
-      if (sachParsed) {
-        const migrated = normalizeLevelData(sachParsed);
-        const existing3 = normalizedLevels["3"];
-        if (existing3) {
-          Object.assign(migrated.mastered, existing3.mastered, migrated.mastered);
-          Object.assign(migrated.favorites, existing3.favorites, migrated.favorites);
-        }
-        normalizedLevels["3"] = migrated;
-      }
-
-      // Đọc tiến độ riêng của HSK 4 từ key độc lập (progress_hsk_4)
-      const hsk4Parsed = safeParseJson(localStorage.getItem(HSK4_KEY), null);
-      if (hsk4Parsed) {
-        normalizedLevels["4"] = normalizeLevelData(hsk4Parsed);
-      }
-
-      cachedState = {
-        currentLevel: normalizeLevelId(parsed.currentLevel),
-        levels: normalizedLevels,
+  function mergeStat(primary, secondary) {
+    const a = normalizeStat(primary);
+    const b = normalizeStat(secondary);
+    if (b.total > a.total) {
+      return {
+        correct: Math.max(a.correct, b.correct),
+        total: Math.max(a.total, b.total),
+        lastScore: a.lastScore != null ? a.lastScore : b.lastScore,
       };
-      return cachedState;
-    } catch (err) {
-      console.warn("[ProgressStore] Lỗi đọc dữ liệu localStorage:", err);
-      cachedState = { currentLevel: 1, levels: {} };
-      return cachedState;
     }
+    return {
+      correct: a.correct || b.correct,
+      total: a.total || b.total,
+      lastScore: a.lastScore != null ? a.lastScore : b.lastScore,
+    };
   }
 
-  // Ghi dữ liệu an toàn với try-catch (chống lỗi QuotaExceededError)
-  function write(state) {
-    cachedState = state;
+  function mergeLevelData(targetData, incomingData) {
+    const a = normalizeLevelData(targetData);
+    const b = normalizeLevelData(incomingData);
+    const completed = { ...b.reading.completed, ...a.reading.completed };
+    return {
+      mastered: { ...b.mastered, ...a.mastered },
+      favorites: { ...b.favorites, ...a.favorites },
+      quiz: mergeStat(a.quiz, b.quiz),
+      sentence: mergeStat(a.sentence, b.sentence),
+      listening: mergeStat(a.listening, b.listening),
+      typing: mergeStat(a.typing, b.typing),
+      reading: {
+        completed,
+        count: Object.keys(completed).length,
+      },
+    };
+  }
+
+  function readMeta() {
+    if (metaCache) return metaCache;
+    ensureMigrated();
+    const parsed = safeParseJson(localStorage.getItem(META_KEY), null);
+    metaCache = {
+      version: 3,
+      currentLevel: normalizeLevelId(parsed?.currentLevel ?? 1),
+    };
+    return metaCache;
+  }
+
+  function writeMeta(nextMeta) {
+    metaCache = {
+      version: 3,
+      currentLevel: normalizeLevelId(nextMeta?.currentLevel ?? 1),
+    };
     try {
-      const levelsCopy = { ...(state.levels || {}) };
-      if (levelsCopy["hsk3_sach"]) {
-        localStorage.setItem(HSK3_SACH_KEY, JSON.stringify(levelsCopy["hsk3_sach"]));
-        delete levelsCopy["hsk3_sach"];
-      }
-      if (levelsCopy["4"]) {
-        localStorage.setItem(HSK4_KEY, JSON.stringify(levelsCopy["4"]));
-        delete levelsCopy["4"];
-      }
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          currentLevel: normalizeLevelId(state.currentLevel),
-          levels: levelsCopy,
-        })
-      );
+      localStorage.setItem(META_KEY, JSON.stringify(metaCache));
       return true;
     } catch (err) {
-      console.error("[ProgressStore] Không thể lưu vào localStorage:", err);
+      console.error("[ProgressStore] Không thể lưu meta:", err);
       return false;
     }
   }
 
-  // Đảm bảo cấu trúc dữ liệu của một cấp độ luôn đầy đủ các trường
-  function ensureLevel(state, levelId) {
-    const id = String(normalizeLevelId(levelId));
-    if (!state.levels[id]) {
-      state.levels[id] = emptyLevel();
-    } else {
-      const lvl = state.levels[id];
-      if (!lvl.mastered || typeof lvl.mastered !== "object") lvl.mastered = {};
-      if (!lvl.favorites || typeof lvl.favorites !== "object") lvl.favorites = {};
-      if (!lvl.quiz) lvl.quiz = { correct: 0, total: 0, lastScore: null };
-      if (!lvl.sentence) lvl.sentence = { correct: 0, total: 0, lastScore: null };
-      if (!lvl.listening) lvl.listening = { correct: 0, total: 0, lastScore: null };
-      if (!lvl.reading || typeof lvl.reading !== "object") lvl.reading = { completed: {}, count: 0 };
-      if (!lvl.reading.completed || typeof lvl.reading.completed !== "object") lvl.reading.completed = {};
-      if (typeof lvl.reading.count !== "number") lvl.reading.count = Object.keys(lvl.reading.completed).length;
-      if (!lvl.typing) lvl.typing = { correct: 0, total: 0, lastScore: null };
+  function readLevel(levelId) {
+    ensureMigrated();
+    const normId = normalizeLevelId(levelId);
+    if (levelCache.has(normId)) {
+      return levelCache.get(normId);
     }
-    return state.levels[id];
+    let parsed = null;
+    try {
+      parsed = safeParseJson(localStorage.getItem(getLevelStorageKey(normId)), null);
+    } catch (err) {
+      console.warn(`[ProgressStore] Lỗi đọc ${getLevelStorageKey(normId)}:`, err);
+    }
+    const normalized = normalizeLevelData(parsed);
+    levelCache.set(normId, normalized);
+    return normalized;
   }
 
-  // Bắn CustomEvent để đồng bộ ngay lập tức cho Sidebar và các thành phần khác
+  function writeLevel(levelId, levelData) {
+    const normId = normalizeLevelId(levelId);
+    const normalized = normalizeLevelData(levelData);
+    levelCache.set(normId, normalized);
+    try {
+      localStorage.setItem(getLevelStorageKey(normId), JSON.stringify(normalized));
+      return true;
+    } catch (err) {
+      console.error(`[ProgressStore] Không thể lưu ${getLevelStorageKey(normId)}:`, err);
+      return false;
+    }
+  }
+
+  /**
+   * Tự động di chuyển dữ liệu từ cấu trúc gộp cũ (hsk-progress-v1/v2, progress_hsk_3_sach)
+   * sang các khóa độc lập progress_hsk_{level} và dọn sạch khóa cũ.
+   */
+  function ensureMigrated() {
+    if (migrated) return;
+    migrated = true;
+
+    if (typeof localStorage === "undefined") return;
+
+    try {
+      let legacyCurrentLevel = null;
+      const legacyByLevel = new Map();
+
+      const collectLegacyLevel = (lvlId, data) => {
+        if (!data || typeof data !== "object") return;
+        const normId = normalizeLevelId(lvlId);
+        const prev = legacyByLevel.get(normId);
+        legacyByLevel.set(normId, prev ? mergeLevelData(data, prev) : normalizeLevelData(data));
+      };
+
+      const rawV1 = localStorage.getItem(LEGACY_BLOB_V1_KEY);
+      if (rawV1) {
+        const v1 = safeParseJson(rawV1, null);
+        if (v1 && typeof v1 === "object") {
+          if (v1.currentLevel != null) legacyCurrentLevel = normalizeLevelId(v1.currentLevel);
+          if (v1.levels && typeof v1.levels === "object") {
+            for (const [k, v] of Object.entries(v1.levels)) collectLegacyLevel(k, v);
+          }
+        }
+      }
+
+      const rawV2 = localStorage.getItem(LEGACY_BLOB_V2_KEY);
+      if (rawV2) {
+        const v2 = safeParseJson(rawV2, null);
+        if (v2 && typeof v2 === "object") {
+          if (v2.currentLevel != null) legacyCurrentLevel = normalizeLevelId(v2.currentLevel);
+          if (v2.levels && typeof v2.levels === "object") {
+            for (const [k, v] of Object.entries(v2.levels)) collectLegacyLevel(k, v);
+          }
+        }
+      }
+
+      const rawSach3 = localStorage.getItem(LEGACY_HSK3_SACH_KEY);
+      if (rawSach3) {
+        const sach3 = safeParseJson(rawSach3, null);
+        if (sach3) collectLegacyLevel(3, sach3);
+      }
+
+      let allWritesSucceeded = true;
+      for (const [normId, legacyData] of legacyByLevel.entries()) {
+        const key = getLevelStorageKey(normId);
+        const existing = safeParseJson(localStorage.getItem(key), null);
+        const merged = existing ? mergeLevelData(existing, legacyData) : legacyData;
+        try {
+          localStorage.setItem(key, JSON.stringify(merged));
+          levelCache.set(normId, merged);
+        } catch {
+          allWritesSucceeded = false;
+        }
+      }
+
+      const existingMeta = safeParseJson(localStorage.getItem(META_KEY), null);
+      if (!existingMeta && legacyCurrentLevel != null) {
+        writeMeta({ currentLevel: legacyCurrentLevel });
+      }
+
+      if (allWritesSucceeded) {
+        if (rawV1) localStorage.removeItem(LEGACY_BLOB_V1_KEY);
+        if (rawV2) localStorage.removeItem(LEGACY_BLOB_V2_KEY);
+        if (rawSach3) localStorage.removeItem(LEGACY_HSK3_SACH_KEY);
+      }
+    } catch (err) {
+      console.warn("[ProgressStore] Lỗi migrate dữ liệu cũ:", err);
+    }
+  }
+
+  /**
+   * Dọn sạch các mục lịch sử tìm kiếm bẩn/trùng lặp/chứa dấu câu trong localStorage ngay khi khởi động
+   */
+  function sanitizeSearchHistoryStorage() {
+    if (typeof localStorage === "undefined") return;
+    try {
+      // Gộp từ khóa lịch sử cũ nếu có và xóa khóa thừa
+      let mergedRawList = null;
+      const currentRaw = localStorage.getItem(SEARCH_HISTORY_KEY);
+      if (currentRaw !== null) {
+        const parsed = safeParseJson(currentRaw, null);
+        mergedRawList = Array.isArray(parsed) ? [...parsed] : [];
+      }
+
+      for (const legacyKey of LEGACY_HISTORY_KEYS) {
+        const lRaw = localStorage.getItem(legacyKey);
+        if (lRaw !== null) {
+          const lParsed = safeParseJson(lRaw, null);
+          if (Array.isArray(lParsed)) {
+            mergedRawList = [...(mergedRawList || []), ...lParsed];
+          }
+          localStorage.removeItem(legacyKey);
+        }
+      }
+
+      if (mergedRawList === null) return;
+
+      const cleaned = [];
+      const seen = new Set();
+      for (const entry of mergedRawList) {
+        const norm = normalizeSearchKeyword(typeof entry === "string" ? entry : "");
+        if (!norm || seen.has(norm)) continue;
+        seen.add(norm);
+        cleaned.push(norm);
+        if (cleaned.length >= MAX_SEARCH_HISTORY) break;
+      }
+
+      const serialized = JSON.stringify(cleaned);
+      if (serialized !== currentRaw) {
+        localStorage.setItem(SEARCH_HISTORY_KEY, serialized);
+      }
+    } catch (err) {
+      console.warn("[ProgressStore] Không thể dọn lịch sử tìm kiếm:", err);
+    }
+  }
+
+  function getKnownLevelIds() {
+    ensureMigrated();
+    const ids = new Set();
+
+    if (typeof DataStore !== "undefined" && typeof DataStore.getEnabledLevels === "function") {
+      for (const lvl of DataStore.getEnabledLevels()) {
+        ids.add(normalizeLevelId(lvl.id));
+      }
+    } else if (typeof HSK_LEVELS !== "undefined" && Array.isArray(HSK_LEVELS)) {
+      for (const lvl of HSK_LEVELS) {
+        ids.add(normalizeLevelId(lvl.id));
+      }
+    }
+
+    for (const cachedId of levelCache.keys()) {
+      ids.add(normalizeLevelId(cachedId));
+    }
+
+    if (typeof localStorage !== "undefined") {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith(LEVEL_KEY_PREFIX)) {
+            const suffix = key.slice(LEVEL_KEY_PREFIX.length);
+            if (/^\d+$/.test(suffix)) {
+              ids.add(Number(suffix));
+            }
+          }
+        }
+      } catch {
+        // Bỏ qua nếu trình duyệt chặn duyệt localStorage
+      }
+    }
+
+    if (ids.size === 0) ids.add(1);
+    return Array.from(ids).sort((a, b) => a - b);
+  }
+
   function emitChange(type, detail = {}) {
     try {
       if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
@@ -207,62 +388,92 @@ const ProgressStore = (() => {
   }
 
   function recordPracticeStat(levelId, key, correct, total) {
-    const state = read();
     const normId = normalizeLevelId(levelId);
-    const level = ensureLevel(state, normId);
-    const stat = level[key];
-    stat.correct += Number(correct) || 0;
-    stat.total += Number(total) || 0;
-    stat.lastScore = total ? Math.round((correct / total) * 100) : 0;
-    write(state);
+    const level = readLevel(normId);
+    const stat = normalizeStat(level[key]);
+    const c = Math.max(0, Number(correct) || 0);
+    const t = Math.max(0, Number(total) || 0);
+    stat.correct += c;
+    stat.total += t;
+    stat.lastScore = t ? Math.round((c / t) * 100) : 0;
+    level[key] = stat;
+    writeLevel(normId, level);
     emitChange(key, { levelId: normId, ...stat });
-    return stat;
+    return { ...stat };
   }
 
   function getPracticeStat(levelId, key) {
-    const state = read();
-    return ensureLevel(state, levelId)[key] || { correct: 0, total: 0, lastScore: null };
+    const level = readLevel(levelId);
+    return { ...(level[key] || { correct: 0, total: 0, lastScore: null }) };
   }
 
-  // Đồng bộ cache khi có tab khác cập nhật localStorage
+  // Khởi chạy dọn dẹp & migrate ngay khi nạp module
+  ensureMigrated();
+  sanitizeSearchHistoryStorage();
+
+  // Đồng bộ đa tab cho mọi khóa progress_hsk_{level}, meta và lịch sử tìm kiếm
   if (typeof window !== "undefined") {
     window.addEventListener("storage", (e) => {
-      if (e.key === STORAGE_KEY || e.key === HSK3_SACH_KEY || e.key === HSK4_KEY) {
-        cachedState = null;
+      if (!e.key) {
+        metaCache = null;
+        levelCache.clear();
         emitChange("external-sync");
+        return;
+      }
+      if (e.key === META_KEY) {
+        metaCache = null;
+        emitChange("external-sync");
+      } else if (e.key.startsWith(LEVEL_KEY_PREFIX)) {
+        const suffix = e.key.slice(LEVEL_KEY_PREFIX.length);
+        if (/^\d+$/.test(suffix)) {
+          levelCache.delete(Number(suffix));
+        } else {
+          levelCache.clear();
+        }
+        emitChange("external-sync");
+      } else if (e.key === SEARCH_HISTORY_KEY) {
+        sanitizeSearchHistoryStorage();
+        emitChange("history-sync");
       }
     });
   }
 
   return {
+    normalizeLevelId,
+    getLevelStorageKey,
+    getKnownLevelIds,
+
     getCurrentLevel() {
-      return read().currentLevel;
+      return readMeta().currentLevel;
     },
 
     setCurrentLevel(levelId) {
-      const state = read();
-      state.currentLevel = normalizeLevelId(levelId);
-      write(state);
-      emitChange("level-change", { levelId: state.currentLevel });
+      const normId = normalizeLevelId(levelId);
+      writeMeta({ currentLevel: normId });
+      // Đảm bảo khóa progress_hsk_{level} sẵn sàng cho cấp độ này
+      readLevel(normId);
+      emitChange("level-change", { levelId: normId });
+    },
+
+    getLevelProgress(levelId) {
+      return normalizeLevelData(readLevel(levelId));
     },
 
     isMastered(levelId, wordId) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
+      const level = readLevel(levelId);
       return Boolean(level.mastered[String(wordId)]);
     },
 
     setMastered(levelId, wordId, mastered) {
-      const state = read();
       const normId = normalizeLevelId(levelId);
-      const level = ensureLevel(state, normId);
+      const level = readLevel(normId);
       const key = String(wordId);
       if (mastered) {
         level.mastered[key] = true;
       } else {
         delete level.mastered[key];
       }
-      write(state);
+      writeLevel(normId, level);
       emitChange("mastered", { levelId: normId, wordId: Number(wordId), mastered: Boolean(mastered) });
     },
 
@@ -273,16 +484,13 @@ const ProgressStore = (() => {
     },
 
     getMasteredIds(levelId) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
+      const level = readLevel(levelId);
       return Object.keys(level.mastered).map(Number);
     },
 
     countMastered(levelId, words) {
       if (!Array.isArray(words) || words.length === 0) return 0;
-      const state = read();
-      const level = ensureLevel(state, levelId);
-      const mastered = level.mastered;
+      const mastered = readLevel(levelId).mastered;
       let count = 0;
       for (let i = 0; i < words.length; i++) {
         if (mastered[String(words[i].id)]) count++;
@@ -291,15 +499,13 @@ const ProgressStore = (() => {
     },
 
     isFavorite(levelId, wordId) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
+      const level = readLevel(levelId);
       return Boolean(level.favorites[String(wordId)]);
     },
 
     toggleFavorite(levelId, wordId) {
-      const state = read();
       const normId = normalizeLevelId(levelId);
-      const level = ensureLevel(state, normId);
+      const level = readLevel(normId);
       const key = String(wordId);
       const next = !level.favorites[key];
       if (next) {
@@ -307,7 +513,7 @@ const ProgressStore = (() => {
       } else {
         delete level.favorites[key];
       }
-      write(state);
+      writeLevel(normId, level);
       emitChange("favorite", { levelId: normId, wordId: Number(wordId), favorite: next });
       return next;
     },
@@ -337,28 +543,32 @@ const ProgressStore = (() => {
     },
 
     recordReading(levelId, readingId) {
-      const state = read();
       const normId = normalizeLevelId(levelId);
-      const level = ensureLevel(state, normId);
+      const level = readLevel(normId);
       const key = String(readingId);
       if (!level.reading.completed[key]) {
         level.reading.completed[key] = true;
         level.reading.count = Object.keys(level.reading.completed).length;
-        write(state);
+        writeLevel(normId, level);
         emitChange("reading", { levelId: normId, ...level.reading });
       }
-      return level.reading;
+      return {
+        completed: { ...level.reading.completed },
+        count: level.reading.count,
+      };
     },
 
     isReadingDone(levelId, readingId) {
-      const state = read();
-      const level = ensureLevel(state, levelId);
+      const level = readLevel(levelId);
       return Boolean(level.reading?.completed?.[String(readingId)]);
     },
 
     getReadingStats(levelId) {
-      const state = read();
-      return ensureLevel(state, levelId).reading || { completed: {}, count: 0 };
+      const level = readLevel(levelId);
+      return {
+        completed: { ...(level.reading?.completed || {}) },
+        count: level.reading?.count || 0,
+      };
     },
 
     recordTyping(levelId, correct, total) {
@@ -370,20 +580,25 @@ const ProgressStore = (() => {
     },
 
     resetLevel(levelId) {
-      const state = read();
       const normId = normalizeLevelId(levelId);
-      state.levels[String(normId)] = emptyLevel();
-      write(state);
+      writeLevel(normId, emptyLevel());
       emitChange("reset", { levelId: normId });
     },
 
     exportProgress() {
-      const state = read();
+      const levelsSnapshot = {};
+      for (const lvlId of getKnownLevelIds()) {
+        levelsSnapshot[String(lvlId)] = readLevel(lvlId);
+      }
       const exportData = {
-        version: "2.0",
+        version: "3.0",
+        storageScheme: "progress_hsk_{level}",
         appName: "HSK Lexis",
         exportedAt: new Date().toISOString(),
-        data: state,
+        data: {
+          currentLevel: readMeta().currentLevel,
+          levels: levelsSnapshot,
+        },
       };
       const jsonStr = JSON.stringify(exportData, null, 2);
       const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
@@ -408,66 +623,83 @@ const ProgressStore = (() => {
         if (!stateData.levels || typeof stateData.levels !== "object") {
           return { success: false, error: "Tệp sao lưu thiếu cấu trúc dữ liệu các cấp độ (levels)." };
         }
-        const cleanState = {
-          currentLevel: normalizeLevelId(stateData.currentLevel),
-          levels: {},
-        };
+
+        const nextCurrent = normalizeLevelId(stateData.currentLevel ?? 1);
+        writeMeta({ currentLevel: nextCurrent });
+
         for (const [lvlId, lvlData] of Object.entries(stateData.levels)) {
           if (lvlData && typeof lvlData === "object") {
-            cleanState.levels[String(normalizeLevelId(lvlId))] = normalizeLevelData(lvlData);
+            const normId = normalizeLevelId(lvlId);
+            writeLevel(normId, normalizeLevelData(lvlData));
           }
         }
-        write(cleanState);
-        emitChange("import", { levelId: cleanState.currentLevel });
+
+        emitChange("import", { levelId: nextCurrent });
         return { success: true };
       } catch (err) {
         return { success: false, error: err.message || "Lỗi xử lý tệp sao lưu JSON." };
       }
     },
 
-    // ================= TỪ ĐIỂN: LỊCH SỬ TRA CỨU & THẺ TỪ CỦA TÔI =================
+    // ================= TỪ ĐIỂN: LỊCH SỬ TRA CỨU SẠCH & THẺ TỪ CỦA TÔI =================
     getSearchHistory() {
       try {
         const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
-        if (!raw) return [...DEFAULT_SEARCH_HISTORY];
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [...DEFAULT_SEARCH_HISTORY];
+        if (raw === null) return [...DEFAULT_SEARCH_HISTORY];
+
+        const parsed = safeParseJson(raw, null);
+        if (!Array.isArray(parsed)) {
+          localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(DEFAULT_SEARCH_HISTORY));
+          return [...DEFAULT_SEARCH_HISTORY];
+        }
 
         const cleaned = [];
+        const seen = new Set();
         let modified = false;
+
         for (const item of parsed) {
-          const c = cleanSearchQuery(item);
-          if (c && !cleaned.includes(c)) {
-            cleaned.push(c);
+          const norm = normalizeSearchKeyword(typeof item === "string" ? item : "");
+          if (norm !== item) modified = true;
+          if (!norm) continue;
+          if (seen.has(norm)) {
+            modified = true;
+            continue;
           }
-          if (c !== item) modified = true;
+          seen.add(norm);
+          cleaned.push(norm);
+          if (cleaned.length >= MAX_SEARCH_HISTORY) {
+            if (parsed.length > MAX_SEARCH_HISTORY) modified = true;
+            break;
+          }
         }
+
         if (modified || cleaned.length !== parsed.length) {
           localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(cleaned));
         }
-        return cleaned.length > 0 ? cleaned : [...DEFAULT_SEARCH_HISTORY];
+
+        return cleaned;
       } catch {
         return [...DEFAULT_SEARCH_HISTORY];
       }
     },
 
     addSearchHistory(term) {
-      if (!term || typeof term !== "string") return;
-      const clean = cleanSearchQuery(term);
-      if (!clean) return;
+      const clean = normalizeSearchKeyword(term);
+      if (!clean) return [];
       try {
-        let history = this.getSearchHistory().filter((x) => x !== clean);
-        history.unshift(clean);
-        if (history.length > 15) history = history.slice(0, 15);
-        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
-      } catch (e) {
-        console.warn("[DictStore] Failed to save search history:", e);
+        const current = this.getSearchHistory();
+        const next = [clean, ...current.filter((item) => item !== clean)].slice(0, MAX_SEARCH_HISTORY);
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+        return next;
+      } catch (err) {
+        console.warn("[ProgressStore] Không thể lưu lịch sử tra cứu:", err);
+        return [];
       }
     },
 
     removeSearchHistory(term) {
       try {
-        const clean = cleanSearchQuery(term);
+        const clean = normalizeSearchKeyword(term);
         const history = this.getSearchHistory().filter((x) => x !== clean && x !== term);
         localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
         return history;
@@ -478,19 +710,22 @@ const ProgressStore = (() => {
 
     clearSearchHistory() {
       try {
-        localStorage.removeItem(SEARCH_HISTORY_KEY);
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify([]));
       } catch {
         // ignore
       }
+      return [];
     },
 
+    sanitizeSearchHistory: sanitizeSearchHistoryStorage,
+
     getAllFavorites() {
-      const state = read();
       const favList = [];
       const seenIds = new Set();
       if (typeof DataStore === "undefined") return favList;
 
-      for (const lvlData of Object.values(state.levels)) {
+      for (const lvlId of getKnownLevelIds()) {
+        const lvlData = readLevel(lvlId);
         if (!lvlData || !lvlData.favorites) continue;
         for (const wordId of Object.keys(lvlData.favorites)) {
           if (lvlData.favorites[wordId]) {
@@ -508,3 +743,7 @@ const ProgressStore = (() => {
     },
   };
 })();
+
+if (typeof window !== "undefined") {
+  window.ProgressStore = ProgressStore;
+}

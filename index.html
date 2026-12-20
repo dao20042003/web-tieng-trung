@@ -39,7 +39,7 @@
         },
       };
     </script>
-    <link rel="stylesheet" href="css/style.css?v=20261220_flash1" />
+    <link rel="stylesheet" href="css/style.css?v=20261221_clean1" />
   </head>
   <body class="antialiased selection:bg-gold/30 selection:text-gold">
     <!-- Mobile Header Bar (Chỉ hiển thị trên thiết bị di động & tablet) -->
@@ -106,7 +106,7 @@
           </div>
         </div>
 
-        <p class="mt-auto pt-4 text-[11px] leading-relaxed text-paper/40">
+        <p id="mobile-levels-summary" class="mt-auto pt-4 text-[11px] leading-relaxed text-paper/40">
           HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (492 từ) · HSK 4 (theo bài).
         </p>
       </div>
@@ -184,7 +184,7 @@
 
         <input type="file" id="import-file-input" name="import-file" accept=".json" class="hidden" aria-label="Tải lên tệp sao lưu tiến độ" />
 
-        <p class="mt-auto text-[11px] leading-relaxed text-paper/40">
+        <p id="sidebar-levels-summary" class="mt-auto text-[11px] leading-relaxed text-paper/40">
           HSK 1 (318 từ) · HSK 2 (205 từ) · HSK 3 (492 từ) · HSK 4 (theo bài).
         </p>
       </aside>
@@ -198,19 +198,40 @@
             <h2 id="page-title" class="text-2xl sm:text-3xl font-bold mt-1 text-paper">Chọn chủ đề để học</h2>
           </div>
 
+          <!-- Ô tìm kiếm chính duy nhất (Single Source of Truth) cho toàn ứng dụng -->
           <div id="top-search-bar-container" class="flex items-center gap-2 w-full sm:w-auto">
-            <div class="relative flex-1 sm:w-72">
-              <i data-lucide="search" class="w-4 h-4 absolute left-3 top-3 text-paper/40"></i>
+            <div class="dict-search-container px-2.5 py-1.5 flex items-center gap-2 flex-1 sm:w-96">
+              <i data-lucide="search" class="w-4 h-4 ml-1 text-paper/45 shrink-0 pointer-events-none"></i>
               <input
                 id="search-input"
                 name="search-query"
                 type="search"
-                placeholder="Tìm Hán tự, pinyin, nghĩa..."
-                aria-label="Tìm kiếm từ vựng"
-                class="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-8 py-2.5 text-sm outline-none focus:border-gold/60 focus:bg-white/[0.08] transition placeholder:text-paper/40"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="Tìm Hán tự, Pinyin, nghĩa tiếng Việt..."
+                aria-label="Tìm kiếm từ vựng, Hán tự và ngữ pháp"
+                class="w-full bg-transparent py-1.5 text-sm outline-none text-paper placeholder:text-paper/40 font-medium"
               />
-              <button id="search-clear-btn" class="hidden absolute right-2.5 top-2.5 text-paper/40 hover:text-paper p-0.5" title="Xóa tìm kiếm">
+              <button
+                id="search-clear-btn"
+                type="button"
+                class="hidden text-paper/45 hover:text-paper p-1 rounded-full transition shrink-0"
+                title="Xóa tìm kiếm"
+                aria-label="Xóa tìm kiếm"
+              >
                 <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+              <button
+                id="search-lang-toggle"
+                type="button"
+                class="dict-lang-toggle shrink-0"
+                title="Chuyển chế độ ưu tiên tìm kiếm Tiếng Trung / Tiếng Việt"
+                aria-label="Chuyển ngôn ngữ tìm kiếm"
+              >
+                <span data-lang-pill="cn" class="active">cn</span>
+                <span data-lang-pill="vi" class="text-paper/60">vi</span>
               </button>
             </div>
           </div>
@@ -276,7 +297,8 @@
     <script src="js/data-sentences.js?v=20261217_ex_all"></script>
     <script src="js/data-grammar.js?v=20261217_ex_all"></script>
     <script src="js/data-reading.js?v=20261217_ex_all"></script>
-    <script src="js/storage.js?v=20261217_ex_all"></script>
-    <script src="js/app.js?v=20261220_flash1"></script>
+    <script src="js/storage.js?v=20261221_clean1"></script>
+    <script src="js/store.js?v=20261221_clean1"></script>
+    <script src="js/app.js?v=20261221_clean1"></script>
   </body>
 </html>

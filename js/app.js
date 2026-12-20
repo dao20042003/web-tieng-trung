@@ -15,71 +15,9 @@
   "use strict";
 
   // ============================================================
-  // 1. CENTRALIZED STATE MANAGEMENT
+  // 1. CENTRALIZED STATE MANAGEMENT (DELEGATED TO AppStore)
   // ============================================================
-  const appState = {
-    currentLevel: ProgressStore.getCurrentLevel() || 1,
-    currentTab: "home", // home | study | flash | quiz | listening | sentence | reading | typing
-    selectedTopic: "all",
-    filterStatus: "all", // all | learning | mastered
-    searchQuery: "",
-    
-    // Study tab chunk rendering state
-    study: {
-      chunkSize: 45,
-      renderedCount: 45,
-      cachedWords: [],
-      subMode: "vocab", // vocab | passages
-      passageShowPinyin: true,
-      passageShowVi: true,
-    },
-
-    // Flashcard state
-    flash: {
-      index: 0,
-      isFlipped: false,
-    },
-
-    // Quiz module state
-    quiz: null,
-    quizType: "cloze", // cloze | listen
-
-    // Listening module state
-    listening: null,
-
-    // Sentence building module state
-    sentence: null,
-    sentenceGrammarFilter: null,
-
-    // Grammar system state
-    grammar: {
-      query: "",
-      partId: "all",
-      showComparisons: false,
-    },
-
-    // Reading comprehension module state
-    reading: null,
-
-    // Typing practice module state
-    typing: null,
-
-    // Smart Dictionary (Từ điển Tra cứu thông minh) state
-    dict: {
-      query: "",
-      activeSubTab: "vocab", // vocab | hanzi | grammar | sentence | compound
-      langMode: "cn", // cn | vi
-      historyExpanded: false,
-      activeModal: null, // null | ocr | handwriting | radicals | favorites
-      selectedChar: "",
-      isListening: false,
-      speechRecognizer: null,
-      handwritingStrokes: [],
-      handwritingCandidates: [],
-      handwritingSelectedChar: "",
-      showStrokeGuide: true,
-    },
-  };
+  const appState = AppStore.getState();
 
   // DOM Elements Cache
   const dom = {
@@ -87,23 +25,26 @@
     levelList: document.getElementById("level-list"),
     levelProgressLabel: document.getElementById("level-progress-label"),
     levelProgressBar: document.getElementById("level-progress-bar"),
-    
+    sidebarLevelsSummary: document.getElementById("sidebar-levels-summary"),
+
     // Mobile Drawer & Header
     levelListMobile: document.getElementById("level-list-mobile"),
     mobileProgressLabel: document.getElementById("mobile-progress-label"),
     mobileProgressBar: document.getElementById("mobile-progress-bar"),
     mobileLevelBadge: document.getElementById("mobile-level-badge"),
+    mobileLevelsSummary: document.getElementById("mobile-levels-summary"),
     mobileDrawerBackdrop: document.getElementById("mobile-drawer-backdrop"),
     mobileDrawer: document.getElementById("mobile-drawer"),
     mobileMenuToggle: document.getElementById("mobile-menu-toggle"),
     mobileDrawerClose: document.getElementById("mobile-drawer-close"),
 
-    // Header & Global Search
+    // Header & Single Canonical Search Input
     crumb: document.getElementById("crumb"),
     pageTitle: document.getElementById("page-title"),
     topSearchBarContainer: document.getElementById("top-search-bar-container"),
     searchInput: document.getElementById("search-input"),
     searchClearBtn: document.getElementById("search-clear-btn"),
+    searchLangToggle: document.getElementById("search-lang-toggle"),
     toastContainer: document.getElementById("toast-container"),
     importFileInput: document.getElementById("import-file-input"),
 
@@ -123,7 +64,7 @@
   };
 
   // ============================================================
-  // 2. DATA ACCESSORS & HELPERS
+  // 2. DATA ACCESSORS, UNIFIED SEARCH & HELPERS
   // ============================================================
   function getCurrentLevelInfo() {
     return DataStore.getLevel(appState.currentLevel) || DataStore.getEnabledLevels()[0];
@@ -134,10 +75,11 @@
   }
 
   function getFilteredWords() {
+    const cleanSearch = normalizeSearchKeyword(appState.searchQuery);
     const list = DataStore.getVocab({
       level: appState.currentLevel,
       topicId: appState.selectedTopic === "all" ? undefined : appState.selectedTopic,
-      search: appState.searchQuery,
+      search: cleanSearch,
     });
 
     if (appState.filterStatus === "all") return list;
@@ -175,9 +117,12 @@
   function showToast(message, type = "success") {
     if (!dom.toastContainer) return;
     const toast = document.createElement("div");
-    toast.className = `toast toast-${type}`;
-    const iconName = type === "success" ? "check-circle" : "alert-circle";
-    const iconColor = type === "success" ? "text-emerald-400" : "text-vermillion";
+    const safeType = type === "warning" || type === "error" ? type : "success";
+    toast.className = `toast toast-${safeType}`;
+    const iconName =
+      safeType === "success" ? "check-circle" : safeType === "warning" ? "alert-triangle" : "alert-circle";
+    const iconColor =
+      safeType === "success" ? "text-emerald-400" : safeType === "warning" ? "text-amber-400" : "text-vermillion";
     toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 shrink-0 ${iconColor}"></i><span class="text-xs sm:text-sm">${message}</span>`;
     dom.toastContainer.appendChild(toast);
     refreshIcons();
@@ -188,139 +133,60 @@
     }, 2600);
   }
 
-  // ============================================================
-  // 3. OPTIMIZED WEB SPEECH API (TTS) ENGINE
-  // ============================================================
-  let currentUtterance = null;
-  let cachedVoices = [];
-  let speakTimer = null;
-  let watchdogTimer = null;
-  let speechToken = 0;
-
-  function initSpeechVoices() {
-    if (!window.speechSynthesis) return;
-    cachedVoices = window.speechSynthesis.getVoices() || [];
-  }
-
-  if (typeof window !== "undefined" && window.speechSynthesis) {
-    initSpeechVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", initSpeechVoices);
-  }
-
-  function getBestChineseVoice() {
-    if (!cachedVoices.length && window.speechSynthesis) {
-      initSpeechVoices();
-    }
-    return (
-      cachedVoices.find((v) => v.lang === "zh-CN" || v.lang === "zh_CN") ||
-      cachedVoices.find((v) => v.lang.startsWith("zh")) ||
-      null
-    );
-  }
-
-  function stopSpeech() {
-    speechToken++;
-    if (speakTimer) {
-      clearTimeout(speakTimer);
-      speakTimer = null;
-    }
-    if (watchdogTimer) {
-      clearTimeout(watchdogTimer);
-      watchdogTimer = null;
-    }
-    currentUtterance = null;
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      try {
-        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-          window.speechSynthesis.cancel();
+  // Đồng bộ hiển thị cho ô tìm kiếm chính duy nhất (#search-input)
+  function syncSearchBarUI({ forceInputValue = false } = {}) {
+    if (dom.searchInput) {
+      if (forceInputValue || document.activeElement !== dom.searchInput) {
+        if (dom.searchInput.value !== appState.searchQuery) {
+          dom.searchInput.value = appState.searchQuery;
         }
-      } catch {
-        // Bỏ qua lỗi trình duyệt khi hủy TTS
+      }
+
+      if (appState.currentTab === "grammar") {
+        dom.searchInput.placeholder = "Tìm cấu trúc ngữ pháp (VD: 比, 把, 如果, Pinyin, nghĩa Việt)...";
+      } else if (appState.dict.langMode === "vi") {
+        dom.searchInput.placeholder = "Tìm nghĩa tiếng Việt (VD: hoa, làm việc, bạn bè)...";
+      } else {
+        dom.searchInput.placeholder = "Tìm Hán tự, Pinyin, nghĩa Việt (VD: 打, gongzuo, làm việc)...";
       }
     }
+
+    if (dom.searchClearBtn) {
+      const hasVal = Boolean((dom.searchInput ? dom.searchInput.value : appState.searchQuery).length);
+      dom.searchClearBtn.classList.toggle("hidden", !hasVal);
+    }
+
+    if (dom.searchLangToggle) {
+      dom.searchLangToggle.querySelectorAll("[data-lang-pill]").forEach((pill) => {
+        const isActive = pill.dataset.langPill === appState.dict.langMode;
+        pill.classList.toggle("active", isActive);
+        pill.classList.toggle("text-paper/60", !isActive);
+      });
+    }
+  }
+
+  // ============================================================
+  // 3. STANDARDIZED WEB SPEECH API (TTS) BRIDGE
+  // ============================================================
+  TTSEngine.setNotifier(showToast);
+
+  function stopSpeech() {
+    TTSEngine.stop();
   }
 
   function speakChinese(text, rate = 1.0, onEnd = null) {
-    if (!window.speechSynthesis || !text) {
-      if (typeof onEnd === "function") onEnd();
-      return;
-    }
-
-    try {
-      const wasActive = window.speechSynthesis.speaking || window.speechSynthesis.pending || Boolean(currentUtterance);
-      // Hủy ngay bài đọc trước & mọi timer tồn đọng để chống dồn tiếng khi bấm nhanh
-      stopSpeech();
-      const myToken = speechToken;
-
-      const startSpeak = () => {
-        if (myToken !== speechToken) return;
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
-
-        const utter = new SpeechSynthesisUtterance(text);
-        currentUtterance = utter; // Tham chiếu ngăn GC Chromium thu gom mid-speech
-        utter.lang = "zh-CN";
-        utter.rate = rate;
-
-        const voice = getBestChineseVoice();
-        if (voice) utter.voice = voice;
-
-        let finished = false;
-        const done = () => {
-          if (finished) return;
-          finished = true;
-          if (watchdogTimer) {
-            clearTimeout(watchdogTimer);
-            watchdogTimer = null;
-          }
-          if (currentUtterance === utter) currentUtterance = null;
-          if (myToken === speechToken && typeof onEnd === "function") {
-            onEnd();
-          }
-        };
-
-        utter.onend = done;
-        utter.onerror = done;
-
-        // Watchdog timeout an toàn chống treo utterance trên một số trình duyệt
-        const safeDuration = Math.max(2000, Math.min(30000, (text.length * 400) / rate + 1200));
-        watchdogTimer = setTimeout(() => {
-          if (!finished && currentUtterance === utter) {
-            done();
-          }
-        }, safeDuration);
-
-        window.speechSynthesis.speak(utter);
-      };
-
-      // Chờ 30ms sau cancel() để engine Web Speech của Chromium không nuốt câu mới
-      if (wasActive) {
-        speakTimer = setTimeout(() => {
-          speakTimer = null;
-          startSpeak();
-        }, 30);
-      } else {
-        startSpeak();
-      }
-    } catch (err) {
-      console.warn("[TTS] Error:", err);
-      if (typeof onEnd === "function") onEnd();
-    }
+    return TTSEngine.speak(text, rate, onEnd);
   }
 
   // ============================================================
   // 4. NAVIGATION & VIEW SWITCHING (ROUTER)
   // ============================================================
   function switchView(targetTab) {
-    // Hủy âm thanh đang phát khi chuyển tab
     stopSpeech();
 
-    // Dọn listener vẽ tay trên window nếu rời khỏi tab Từ điển
-    if (targetTab !== "dict" && window.__hwEndListener) {
-      window.removeEventListener("mouseup", window.__hwEndListener);
-      window.removeEventListener("touchend", window.__hwEndListener);
-      window.__hwEndListener = null;
+    if (targetTab !== "dict") {
+      HandwritingEngine.cancelPendingRecognition();
+      HandwritingEngine.unmountAllCanvases();
     }
 
     if (appState.reading) appState.reading.isSpeaking = false;
@@ -328,7 +194,9 @@
     if (appState.dict?.speechRecognizer && appState.dict?.isListening) {
       try {
         appState.dict.speechRecognizer.stop();
-      } catch (e) {}
+      } catch {
+        // ignore
+      }
       appState.dict.isListening = false;
     }
 
@@ -341,22 +209,14 @@
     }
 
     appState.currentTab = targetTab;
+    syncSearchBarUI();
 
-    // Ẩn thanh tìm kiếm trùng lặp ở góc trên bên phải khi vào từ điển hoặc ngữ pháp
-    document.body.classList.toggle("is-dict-view", targetTab === "dict" || targetTab === "grammar");
-    const topSearch = dom.topSearchBarContainer || document.getElementById("top-search-bar-container");
-    if (topSearch) {
-      topSearch.classList.toggle("hidden", targetTab === "dict" || targetTab === "grammar");
-    }
-
-    // Chuyển đổi hiển thị các section container
     Object.entries(dom.views).forEach(([tabName, el]) => {
       if (el) {
         el.classList.toggle("hidden", tabName !== targetTab);
       }
     });
 
-    // Cập nhật trạng thái active của nav buttons
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       const isActive = btn.dataset.view === targetTab;
       btn.classList.toggle("border-gold/50", isActive);
@@ -365,7 +225,6 @@
       btn.classList.toggle("font-medium", isActive);
     });
 
-    // Render nội dung của view tương ứng
     renderActiveView();
   }
 
@@ -425,14 +284,14 @@
     if (dom.levelProgressBar) dom.levelProgressBar.style.width = widthStyle;
     if (dom.mobileProgressLabel) dom.mobileProgressLabel.textContent = labelText;
     if (dom.mobileProgressBar) dom.mobileProgressBar.style.width = widthStyle;
-    
+
     if (dom.mobileLevelBadge) {
       const lvl = getCurrentLevelInfo();
       dom.mobileLevelBadge.textContent = lvl ? lvl.name : `HSK ${appState.currentLevel}`;
     }
   }
 
-  // Render danh sách cấp độ HSK 1 - 4 trên Sidebar và Mobile Drawer
+  // Render danh sách cấp độ động theo HSK_LEVELS (hỗ trợ mở rộng HSK 1, 2, 3, 4, 5, 6+ tự động)
   function renderLevelList() {
     const levels = DataStore.getEnabledLevels();
     const renderItems = (targetContainer) => {
@@ -440,15 +299,18 @@
       targetContainer.innerHTML = levels
         .map((lvl) => {
           const isActive = lvl.id === appState.currentLevel;
+          const wordCount = DataStore.getVocab({ level: lvl.id }).length || lvl.totalWords || 0;
           return `
             <button data-level-id="${lvl.id}" class="w-full text-left glass-card rounded-xl px-3.5 py-2.5 text-xs sm:text-sm flex items-center justify-between transition ${
-              isActive ? "border-gold/60 bg-white/10 text-white font-semibold shadow-sm" : "text-paper/70 hover:border-gold/30 hover:text-paper"
+              isActive
+                ? "border-gold/60 bg-white/10 text-white font-semibold shadow-sm"
+                : "text-paper/70 hover:border-gold/30 hover:text-paper"
             }">
               <span class="flex items-center gap-2">
                 <span class="w-2 h-2 rounded-full ${isActive ? "bg-gold" : "bg-white/20"}"></span>
                 <span>${lvl.name}</span>
               </span>
-              <span class="text-[11px] text-paper/40">${lvl.totalWords} từ</span>
+              <span class="text-[11px] text-paper/40">${wordCount} từ</span>
             </button>
           `;
         })
@@ -457,33 +319,30 @@
 
     renderItems(dom.levelList);
     renderItems(dom.levelListMobile);
+
+    const summaryText =
+      levels
+        .map((lvl) => {
+          const count = DataStore.getVocab({ level: lvl.id }).length || lvl.totalWords || 0;
+          const shortName = String(lvl.name || `HSK ${lvl.id}`).replace(/\s*\([^)]*\)/g, "");
+          return `${shortName} (${count} từ)`;
+        })
+        .join(" · ") + ".";
+
+    if (dom.sidebarLevelsSummary) dom.sidebarLevelsSummary.textContent = summaryText;
+    if (dom.mobileLevelsSummary) dom.mobileLevelsSummary.textContent = summaryText;
   }
 
   function handleLevelChange(levelId) {
-    const nextLevel = String(levelId) === "hsk3_sach" ? 3 : Number(levelId);
+    const nextLevel = ProgressStore.normalizeLevelId(levelId);
     if (nextLevel === appState.currentLevel) return;
 
-    appState.currentLevel = nextLevel;
-    appState.selectedTopic = "all";
-    appState.searchQuery = "";
-    if (dom.searchInput) dom.searchInput.value = "";
-    if (dom.searchClearBtn) dom.searchClearBtn.classList.add("hidden");
-
-    // Reset các bài tập của cấp cũ
-    appState.quiz = null;
-    appState.listening = null;
-    appState.sentence = null;
-    appState.reading = null;
-    appState.typing = null;
-    appState.flash.index = 0;
-    appState.flash.isFlipped = false;
-    appState.study.renderedCount = appState.study.chunkSize;
+    AppStore.resetForLevelChange(nextLevel);
+    syncSearchBarUI({ forceInputValue: true });
 
     ProgressStore.setCurrentLevel(nextLevel);
     renderLevelList();
     renderActiveView();
-
-    // Đóng drawer nếu đang mở trên mobile
     closeMobileDrawer();
   }
 
@@ -695,7 +554,7 @@
 
     if (mode === "flash") {
       return `
-        <div class="word-examples-flash w-full max-w-md mt-4 text-left" onclick="event.stopPropagation()">
+        <div class="word-examples-flash w-full max-w-md mt-4 text-left">
           <p class="text-[10px] uppercase tracking-wider text-gold/80 font-bold mb-1.5">Ví dụ</p>
           <div class="space-y-1.5">${renderRows()}</div>
         </div>
@@ -1310,78 +1169,17 @@
         </div>
       </div>
     `;
-
-    const cardEl = document.getElementById("flash-card-element");
-    if (cardEl) {
-      cardEl.onclick = () => {
-        flash.isFlipped = !flash.isFlipped;
-        cardEl.classList.toggle("is-flipped", flash.isFlipped);
-      };
-    }
-
-    document.getElementById("flash-speak-front")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      speakChinese(currentWord.hanzi);
-    });
-
-    document.getElementById("flash-speak-back")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      speakChinese(currentWord.hanzi);
-    });
-
-    cardEl?.querySelectorAll('.word-examples-flash [data-action="speak"]').forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        speakChinese(btn.dataset.text);
-      });
-    });
-
-    document.getElementById("flash-btn-master")?.addEventListener("click", () => {
-      ProgressStore.toggleMastered(appState.currentLevel, currentWord.id);
-      renderFlash();
-    });
-
-    document.getElementById("flash-btn-prev")?.addEventListener("click", () => {
-      flash.index = (flash.index - 1 + words.length) % words.length;
-      flash.isFlipped = false;
-      renderFlash();
-    });
-
-    document.getElementById("flash-btn-next")?.addEventListener("click", () => {
-      flash.index = (flash.index + 1) % words.length;
-      flash.isFlipped = false;
-      renderFlash();
-    });
-
-    const topicSelect = dom.views.flash.querySelector(".topic-dropdown");
-    if (topicSelect) {
-      topicSelect.onchange = (e) => {
-        appState.selectedTopic = e.target.value;
-        flash.index = 0;
-        flash.isFlipped = false;
-        renderFlash();
-      };
-    }
   }
 
   // ============================================================
+  // ============================================================
   // 8. VIEW 4: QUIZ (TRẮC NGHIỆM THUẦN CHỮ HÁN 100%)
+  // Tách bạch tuyệt đối pha trả lời (phase="answering") và pha giải thích (phase="explained")
   // ============================================================
   function startQuizModule(customItems = null) {
     const levelVocab = DataStore.getVocab({ level: appState.currentLevel });
     if (customItems && customItems.length) {
-      appState.quiz = {
-        items: customItems,
-        index: 0,
-        correct: 0,
-        answered: false,
-        selectedHanzi: null,
-        isCorrect: null,
-        showHint: false,
-        wrongList: [],
-        done: false,
-        showReviewModal: false,
-      };
+      AppStore.initQuizSession(customItems);
       return;
     }
 
@@ -1418,18 +1216,7 @@
       questions = shuffle(source).slice(0, count).map((w) => makeListenHanziQuestion(w, levelVocab));
     }
 
-    appState.quiz = {
-      items: questions,
-      index: 0,
-      correct: 0,
-      answered: false,
-      selectedHanzi: null,
-      isCorrect: null,
-      showHint: false,
-      wrongList: [],
-      done: false,
-      showReviewModal: false,
-    };
+    AppStore.initQuizSession(questions);
   }
 
   function makeClozeQuestion(sentence, levelVocab) {
@@ -1446,7 +1233,9 @@
       const sorted = [...matches].sort((a, b) => b.hanzi.length - a.hanzi.length);
       targetWord = sorted[Math.floor(Math.random() * Math.min(3, sorted.length))];
     } else {
-      const validTokens = (sentence.correctOrder || []).filter((t) => t.length >= 1 && t.length <= 4 && !/[。？！,.?!，]/.test(t));
+      const validTokens = (sentence.correctOrder || []).filter(
+        (t) => t.length >= 1 && t.length <= 4 && !/[。？！,.?!，]/.test(t)
+      );
       const chosenToken = validTokens.length ? validTokens[0] : sentence.correctOrder[0] || "好";
       const found = VOCAB_DATA.find((w) => w.hanzi === chosenToken);
       targetWord = found || { hanzi: chosenToken, pinyin: sentence.pinyin || "", meaning: sentence.vietnamese || "" };
@@ -1484,7 +1273,7 @@
     return {
       type: "listen",
       id: word.id,
-      promptCn: word.hanzi,
+      promptCn: "",
       fullCn: word.hanzi,
       answer,
       targetWord: word,
@@ -1503,6 +1292,107 @@
     return `${before}<span class="text-gold font-bold underline underline-offset-4 decoration-gold/60">${answer}</span>${after}`;
   }
 
+  // Pha 1 (answering): CHỈ render chữ Hán thuần túy, tuyệt đối không nhận/không chèn Pinyin hay nghĩa Việt vào DOM
+  function renderQuizAnsweringChoicesHtml(choiceHanziList) {
+    return choiceHanziList
+      .map((hanzi, idx) => {
+        const letter = ["A", "B", "C", "D"][idx] || String(idx + 1);
+        const safeAttr = String(hanzi || "").replace(/"/g, "&quot;");
+        return `
+          <button type="button" data-choice="${safeAttr}" class="hanzi-choice-btn">
+            <span class="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-xs font-bold shrink-0 text-paper/80">${letter}</span>
+            <div class="flex-1 min-w-0">
+              <span class="hanzi text-2xl sm:text-3xl font-medium text-paper">${hanzi}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  // Pha 2 (explained): Chỉ được gọi sau khi quiz.phase === "explained" và quiz.explanation !== null
+  function renderQuizExplainedChoicesHtml(choiceHanziList, answerState, explanation) {
+    return choiceHanziList
+      .map((hanzi, idx) => {
+        const letter = ["A", "B", "C", "D"][idx] || String(idx + 1);
+        const detail = explanation.choicesByHanzi?.[hanzi] || { hanzi, pinyin: "", meaning: "" };
+        let btnClass = "hanzi-choice-btn";
+        if (hanzi === explanation.answer) {
+          btnClass += answerState.isCorrect ? " is-correct" : " flash-correct";
+        } else if (hanzi === answerState.selectedHanzi && !answerState.isCorrect) {
+          btnClass += " is-wrong";
+        }
+
+        return `
+          <button type="button" class="${btnClass}" disabled>
+            <span class="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-xs font-bold shrink-0 text-paper/80">${letter}</span>
+            <div class="flex-1 min-w-0">
+              <span class="hanzi text-2xl sm:text-3xl font-medium text-paper">${hanzi}</span>
+              <div class="text-[11px] text-paper/55 mt-0.5 animate-fade-in">
+                <span class="text-gold font-medium">${detail.pinyin}</span>${detail.meaning ? ` · <span>${detail.meaning}</span>` : ""}
+              </div>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function renderQuizExplanationBannerHtml(answerState, explanation, isLastQuestion) {
+    const speakText = (explanation.type === "cloze" ? explanation.fullCn : explanation.targetWord.hanzi).replace(
+      /"/g,
+      "&quot;"
+    );
+
+    return `
+      <div class="mt-6 pt-5 border-t border-white/10 animate-fade-in" data-quiz-phase="explained">
+        <div class="rounded-2xl p-4 border transition ${
+          answerState.isCorrect ? "border-emerald-500/50 bg-emerald-500/10" : "border-vermillion/50 bg-vermillion/10"
+        }">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="${answerState.isCorrect ? "check-circle" : "alert-circle"}" class="w-5 h-5 ${
+                answerState.isCorrect ? "text-emerald-400" : "text-vermillion"
+              }"></i>
+              <span class="text-sm font-bold ${answerState.isCorrect ? "text-emerald-400" : "text-vermillion"}">
+                ${answerState.isCorrect ? "Chính xác!" : `Chưa đúng! Đáp án đúng: ${explanation.answer}`}
+              </span>
+            </div>
+
+            <button
+              id="quiz-btn-speak-explain"
+              type="button"
+              data-speak-explain="${speakText}"
+              class="glass px-3 py-1 rounded-xl text-xs text-gold hover:border-gold/50 transition flex items-center gap-1"
+            >
+              <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+              <span>Nghe lại</span>
+            </button>
+          </div>
+
+          <div class="mt-2 text-left">
+            ${
+              explanation.type === "cloze"
+                ? `<p class="hanzi text-xl font-medium text-paper">${highlightAnswerInSentence(explanation.fullCn, explanation.answer)}</p>
+                   <p class="text-xs text-gold font-medium mt-1">${explanation.sentencePinyin}</p>
+                   <p class="text-xs text-paper/80 mt-0.5">${explanation.sentenceVietnamese}</p>`
+                : `<div class="flex items-baseline gap-2">
+                     <span class="hanzi text-3xl font-bold text-gold">${explanation.targetWord.hanzi}</span>
+                     <span class="text-sm font-semibold text-gold/90">${explanation.targetWord.pinyin}</span>
+                   </div>
+                   <p class="text-xs text-paper/80 mt-1">${explanation.targetWord.meaning}</p>`
+            }
+          </div>
+
+          <button id="quiz-btn-next" type="button" class="w-full mt-4 bg-vermillion hover:bg-vermillion/90 text-white font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2 shadow-lg transition">
+            <span>${isLastQuestion ? "Hoàn thành & Xem kết quả" : "Câu tiếp theo"}</span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderQuiz() {
     dom.crumb.textContent = "Trắc nghiệm";
     const topic = DataStore.getTopic(appState.selectedTopic);
@@ -1516,7 +1406,6 @@
       return;
     }
 
-    // Quiz Result Screen
     if (quiz.done) {
       const pct = Math.round((quiz.correct / quiz.items.length) * 100);
       let evaluation = "Cần rèn luyện thêm khả năng nhận diện chữ Hán nhé.";
@@ -1553,12 +1442,12 @@
           <p class="text-sm font-medium ${evalColor} mb-6">${evaluation}</p>
 
           <div class="flex flex-col sm:flex-row gap-3 justify-center">
-            <button id="quiz-btn-retry" class="flex-1 bg-vermillion/90 hover:bg-vermillion text-white rounded-xl px-5 py-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition">
+            <button id="quiz-btn-retry" type="button" class="flex-1 bg-vermillion/90 hover:bg-vermillion text-white rounded-xl px-5 py-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition">
               <i data-lucide="rotate-ccw" class="w-4 h-4"></i> Làm lượt mới
             </button>
             ${
               quiz.wrongList.length > 0
-                ? `<button id="quiz-btn-review" class="flex-1 glass-card border-amber-500/40 text-amber-300 rounded-xl px-5 py-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition">
+                ? `<button id="quiz-btn-review" type="button" class="flex-1 glass-card border-amber-500/40 text-amber-300 rounded-xl px-5 py-3 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition">
                     <i data-lucide="book-marked" class="w-4 h-4"></i> Ôn lại ${quiz.wrongList.length} câu sai
                   </button>`
                 : ""
@@ -1566,40 +1455,27 @@
           </div>
         </div>
       `;
-
-      document.getElementById("quiz-btn-retry")?.addEventListener("click", () => {
-        startQuizModule();
-        renderQuiz();
-      });
-
-      document.getElementById("quiz-btn-review")?.addEventListener("click", () => {
-        const wrongItems = [...quiz.wrongList];
-        startQuizModule(wrongItems);
-        renderQuiz();
-      });
-
-      refreshIcons();
       return;
     }
 
-    // Active Quiz Question Screen
     const q = quiz.items[quiz.index];
+    const isExplained = quiz.phase === "explained" && Boolean(quiz.explanation);
     const progressPct = Math.round(((quiz.index + 1) / quiz.items.length) * 100);
+    const isLastQuestion = quiz.index + 1 >= quiz.items.length;
 
     dom.views.quiz.innerHTML = `
-      <div class="max-w-2xl mx-auto">
-        <!-- Top Toolbar -->
+      <div class="max-w-2xl mx-auto" data-quiz-state="${quiz.phase}">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           ${createTopicSelectHtml("text-xs py-1.5")}
 
           <div class="flex rounded-xl glass p-0.5 border border-white/10 text-xs">
-            <button data-type="cloze" class="quiz-type-btn px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
+            <button type="button" data-type="cloze" class="quiz-type-btn px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
               appState.quizType === "cloze" ? "bg-white/15 text-white font-medium shadow-sm" : "text-paper/60 hover:text-paper"
             }">
               <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               <span>Điền câu Hán tự</span>
             </button>
-            <button data-type="listen" class="quiz-type-btn px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
+            <button type="button" data-type="listen" class="quiz-type-btn px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
               appState.quizType === "listen" ? "bg-white/15 text-white font-medium shadow-sm" : "text-paper/60 hover:text-paper"
             }">
               <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
@@ -1616,39 +1492,17 @@
           <span style="width: ${progressPct}%"></span>
         </div>
 
-        <!-- Question Card -->
+        <!-- Question Card: 100% Pure Hanzi ở pha answering (không gợi ý nghĩa, không lộ Pinyin) -->
         <div class="glass-card rounded-3xl p-6 sm:p-8 relative">
           <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
             <span class="text-xs uppercase tracking-wider text-gold/80 font-bold">
               ${q.type === "cloze" ? "Điền từ vào câu chữ Hán" : "Nghe âm thanh và chọn chữ Hán"}
             </span>
-
-            <div class="flex items-center gap-2">
-              ${
-                q.type === "cloze"
-                  ? `<button id="quiz-btn-speak-q" class="glass px-3 py-1 rounded-xl text-xs text-paper/70 hover:text-gold transition flex items-center gap-1">
-                      <i data-lucide="volume-2" class="w-3.5 h-3.5"></i> <span>Nghe</span>
-                    </button>`
-                  : ""
-              }
-              <button id="quiz-btn-hint" class="glass px-3 py-1 rounded-xl text-xs ${
-                quiz.showHint ? "text-amber-300 border-amber-500/40 bg-amber-500/10" : "text-paper/70 hover:text-amber-300"
-              } transition flex items-center gap-1">
-                <i data-lucide="lightbulb" class="w-3.5 h-3.5 text-amber-300"></i>
-                <span>${quiz.showHint ? "Ẩn gợi ý" : "Gợi ý nghĩa"}</span>
-              </button>
-            </div>
+            <span class="text-[11px] text-paper/45 font-medium">
+              ${isExplained ? "Đã mở giải thích" : "Thuần chữ Hán"}
+            </span>
           </div>
 
-          ${
-            quiz.showHint
-              ? `<div class="mb-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 animate-fade-in">
-                  <b>Gợi ý nghĩa tiếng Việt:</b> ${q.type === "cloze" ? q.sentenceVietnamese : q.targetWord.meaning}
-                </div>`
-              : ""
-          }
-
-          <!-- Prompt -->
           ${
             q.type === "cloze"
               ? `<div class="py-6 px-2 text-center">
@@ -1660,152 +1514,117 @@
                   </div>
                 </div>`
               : `<div class="py-6 flex flex-col items-center justify-center text-center">
-                  <button id="quiz-speaker-big" class="listening-speaker-btn hover:scale-105 active:scale-95 transition" title="Bấm để nghe phát âm">
+                  <button id="quiz-speaker-big" type="button" class="listening-speaker-btn hover:scale-105 active:scale-95 transition" title="Bấm để nghe phát âm">
                     <i data-lucide="volume-2" class="w-12 h-12 text-gold"></i>
                   </button>
-                  <p class="text-xs text-paper/50 mt-3">Bấm vào biểu tượng loa để nghe lại</p>
+                  <p class="text-xs text-paper/50 mt-3">Bấm vào biểu tượng loa để nghe phát âm</p>
                 </div>`
           }
 
-          <!-- 4 Choices (100% Pure Hanzi) -->
           <div class="grid sm:grid-cols-2 gap-3 mt-4">
-            ${q.choices
-              .map((choice, idx) => {
-                const letter = ["A", "B", "C", "D"][idx];
-                let btnClass = "hanzi-choice-btn";
-                if (quiz.answered) {
-                  if (choice.hanzi === q.answer) {
-                    btnClass += quiz.isCorrect ? " is-correct" : " flash-correct";
-                  } else if (choice.hanzi === quiz.selectedHanzi && !quiz.isCorrect) {
-                    btnClass += " is-wrong";
-                  }
-                }
-                return `
-                  <button data-choice="${choice.hanzi}" class="${btnClass}" ${quiz.answered ? "disabled" : ""}>
-                    <span class="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-xs font-bold shrink-0 text-paper/80">${letter}</span>
-                    <div class="flex-1 min-w-0">
-                      <span class="hanzi text-2xl sm:text-3xl font-medium text-paper">${choice.hanzi}</span>
-                      ${
-                        quiz.answered
-                          ? `<div class="text-[11px] text-paper/50 mt-0.5 animate-fade-in">
-                              <span class="text-gold font-medium">${choice.pinyin}</span> · <span>${choice.meaning}</span>
-                            </div>`
-                          : ""
-                      }
-                    </div>
-                  </button>
-                `;
-              })
-              .join("")}
+            ${
+              isExplained
+                ? renderQuizExplainedChoicesHtml(q.choiceHanziList, quiz.answerState, quiz.explanation)
+                : renderQuizAnsweringChoicesHtml(q.choiceHanziList)
+            }
           </div>
 
-          <!-- Explanation Banner -->
-          ${
-            quiz.answered
-              ? `<div class="mt-6 pt-5 border-t border-white/10 animate-fade-in">
-                  <div class="rounded-2xl p-4 border transition ${
-                    quiz.isCorrect ? "border-emerald-500/50 bg-emerald-500/10" : "border-vermillion/50 bg-vermillion/10"
-                  }">
-                    <div class="flex items-center gap-2 mb-2">
-                      <i data-lucide="${quiz.isCorrect ? "check-circle" : "alert-circle"}" class="w-5 h-5 ${
-                        quiz.isCorrect ? "text-emerald-400" : "text-vermillion"
-                      }"></i>
-                      <span class="text-sm font-bold ${quiz.isCorrect ? "text-emerald-400" : "text-vermillion"}">
-                        ${quiz.isCorrect ? "Chính xác!" : `Chưa đúng! Đáp án đúng: ${q.answer}`}
-                      </span>
-                    </div>
-
-                    <div class="mt-2 text-left">
-                      ${
-                        q.type === "cloze"
-                          ? `<p class="hanzi text-xl font-medium text-paper">${highlightAnswerInSentence(q.fullCn, q.answer)}</p>
-                             <p class="text-xs text-gold font-medium mt-1">${q.sentencePinyin}</p>
-                             <p class="text-xs text-paper/80 mt-0.5">${q.sentenceVietnamese}</p>`
-                          : `<div class="flex items-baseline gap-2">
-                               <span class="hanzi text-3xl font-bold text-gold">${q.targetWord.hanzi}</span>
-                               <span class="text-sm font-semibold text-gold/90">${q.targetWord.pinyin}</span>
-                             </div>
-                             <p class="text-xs text-paper/80 mt-1">${q.targetWord.meaning}</p>`
-                      }
-                    </div>
-
-                    <button id="quiz-btn-next" class="w-full mt-4 bg-vermillion hover:bg-vermillion/90 text-white font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2 shadow-lg transition">
-                      <span>${quiz.index + 1 >= quiz.items.length ? "Hoàn thành & Xem kết quả" : "Câu tiếp theo"}</span>
-                      <i data-lucide="arrow-right" class="w-4 h-4"></i>
-                    </button>
-                  </div>
-                </div>`
-              : ""
-          }
+          ${isExplained ? renderQuizExplanationBannerHtml(quiz.answerState, quiz.explanation, isLastQuestion) : ""}
         </div>
       </div>
     `;
+  }
 
-    // Events
-    dom.views.quiz.querySelectorAll(".quiz-type-btn").forEach((btn) => {
-      btn.onclick = () => {
-        appState.quizType = btn.dataset.type;
+  function bindQuizDelegatedEvents() {
+    dom.views.quiz?.addEventListener("click", (e) => {
+      const quiz = appState.quiz;
+
+      if (e.target.closest("#quiz-btn-retry")) {
         startQuizModule();
         renderQuiz();
-      };
+        refreshIcons();
+        if (appState.quiz?.items?.[0]?.type === "listen") {
+          speakChinese(appState.quiz.items[0].answer);
+        }
+        return;
+      }
+
+      if (e.target.closest("#quiz-btn-review")) {
+        const wrongItems = quiz?.wrongList ? [...quiz.wrongList] : [];
+        if (wrongItems.length) {
+          startQuizModule(wrongItems);
+          renderQuiz();
+          refreshIcons();
+          if (appState.quiz?.items?.[0]?.type === "listen") {
+            speakChinese(appState.quiz.items[0].answer);
+          }
+        }
+        return;
+      }
+
+      const typeBtn = e.target.closest(".quiz-type-btn");
+      if (typeBtn) {
+        appState.quizType = typeBtn.dataset.type;
+        startQuizModule();
+        renderQuiz();
+        refreshIcons();
+        if (appState.quizType === "listen" && appState.quiz?.items?.[0]) {
+          speakChinese(appState.quiz.items[0].answer);
+        }
+        return;
+      }
+
+      if (!quiz || quiz.done) return;
+      const q = quiz.items[quiz.index];
+      if (!q) return;
+
+      if (e.target.closest("#quiz-speaker-big")) {
+        speakChinese(q.answer);
+        return;
+      }
+
+      const explainSpeakBtn = e.target.closest("#quiz-btn-speak-explain");
+      if (explainSpeakBtn) {
+        speakChinese(explainSpeakBtn.dataset.speakExplain);
+        return;
+      }
+
+      const choiceBtn = e.target.closest("[data-choice]");
+      if (choiceBtn) {
+        if (quiz.phase !== "answering") return;
+        const updatedQuiz = AppStore.submitQuizAnswer(choiceBtn.dataset.choice);
+        if (updatedQuiz && updatedQuiz.explanation) {
+          const exp = updatedQuiz.explanation;
+          speakChinese(exp.type === "cloze" ? exp.fullCn : exp.targetWord.hanzi);
+          renderQuiz();
+          refreshIcons();
+        }
+        return;
+      }
+
+      if (e.target.closest("#quiz-btn-next")) {
+        if (quiz.phase !== "explained") return;
+        const wasLast = quiz.index + 1 >= quiz.items.length;
+        AppStore.advanceQuizQuestion();
+        if (wasLast && quiz.done) {
+          ProgressStore.recordQuiz(appState.currentLevel, quiz.correct, quiz.items.length);
+        }
+        renderQuiz();
+        refreshIcons();
+        if (!quiz.done && quiz.items[quiz.index]?.type === "listen") {
+          speakChinese(quiz.items[quiz.index].answer);
+        }
+      }
     });
 
-    const topicSelect = dom.views.quiz.querySelector(".topic-dropdown");
-    if (topicSelect) {
-      topicSelect.onchange = (e) => {
+    dom.views.quiz?.addEventListener("change", (e) => {
+      if (e.target.matches(".topic-dropdown")) {
         appState.selectedTopic = e.target.value;
         startQuizModule();
         renderQuiz();
-      };
-    }
-
-    document.getElementById("quiz-btn-hint")?.addEventListener("click", () => {
-      quiz.showHint = !quiz.showHint;
-      renderQuiz();
-    });
-
-    document.getElementById("quiz-btn-speak-q")?.addEventListener("click", () => {
-      speakChinese(q.fullCn || q.targetWord.hanzi);
-    });
-
-    document.getElementById("quiz-speaker-big")?.addEventListener("click", () => {
-      speakChinese(q.targetWord.hanzi);
-    });
-
-    dom.views.quiz.querySelectorAll("[data-choice]").forEach((btn) => {
-      btn.onclick = () => {
-        if (quiz.answered) return;
-        quiz.answered = true;
-        const picked = btn.dataset.choice;
-        quiz.selectedHanzi = picked;
-        const isOk = picked === q.answer;
-        quiz.isCorrect = isOk;
-
-        if (isOk) {
-          quiz.correct++;
-        } else {
-          quiz.wrongList.push(q);
-        }
-
-        speakChinese(q.type === "cloze" ? q.fullCn : q.targetWord.hanzi);
-        renderQuiz();
-      };
-    });
-
-    document.getElementById("quiz-btn-next")?.addEventListener("click", () => {
-      if (quiz.index + 1 >= quiz.items.length) {
-        quiz.done = true;
-        ProgressStore.recordQuiz(appState.currentLevel, quiz.correct, quiz.items.length);
-        renderQuiz();
-      } else {
-        quiz.index++;
-        quiz.answered = false;
-        quiz.selectedHanzi = null;
-        quiz.isCorrect = null;
-        quiz.showHint = false;
-        renderQuiz();
-        if (quiz.items[quiz.index].type === "listen") {
-          speakChinese(quiz.items[quiz.index].targetWord.hanzi);
+        refreshIcons();
+        if (appState.quizType === "listen" && appState.quiz?.items?.[0]) {
+          speakChinese(appState.quiz.items[0].answer);
         }
       }
     });
@@ -2449,16 +2268,17 @@
     document.getElementById("btn-sentence-open-grammar")?.addEventListener("click", () => switchView("grammar"));
 
     dom.views.sentence.querySelectorAll("[data-jump-grammar]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.onclick = () => {
         const gId = Number(btn.dataset.jumpGrammar);
         const found = typeof GRAMMAR_DATA !== "undefined" ? GRAMMAR_DATA.find((x) => x.id === gId) : null;
         if (found) {
           appState.grammar.showComparisons = false;
           appState.grammar.partId = found.partId || "all";
-          appState.grammar.query = found.title;
+          AppStore.setSearchQuery(found.title, { normalize: true });
+          syncSearchBarUI({ forceInputValue: true });
         }
         switchView("grammar");
-      });
+      };
     });
 
     document.getElementById("sentence-tts-btn")?.addEventListener("click", () => {
@@ -2540,6 +2360,7 @@
 
   // ============================================================
   // 10B. VIEW: GRAMMAR (HỆ THỐNG NGỮ PHÁP 70 CẤU TRÚC & SO SÁNH)
+  // Dùng chung ô tìm kiếm chính duy nhất (#search-input)
   // ============================================================
   function renderGrammar() {
     dom.crumb.textContent = "Hệ thống Ngữ pháp HSK 3.0";
@@ -2553,87 +2374,27 @@
     const gState = appState.grammar;
     const parts = typeof GRAMMAR_PARTS !== "undefined" ? GRAMMAR_PARTS : [];
     const comparisons = typeof GRAMMAR_COMPARISONS !== "undefined" ? GRAMMAR_COMPARISONS : [];
+    const activeQuery = AppStore.getNormalizedSearchQuery();
+    const qLower = activeQuery.toLowerCase();
 
-    dom.views.grammar.innerHTML = `
-      <div class="space-y-5">
-        <!-- Search & Mode Switcher -->
-        <div class="glass-card rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
-          <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            <div class="relative flex-1">
-              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3 text-paper/40"></i>
-              <input
-                id="grammar-search-input"
-                type="search"
-                value="${(gState.query || "").replace(/"/g, "&quot;")}"
-                placeholder="Tìm cấu trúc ngữ pháp (VD: 比, 把, 如果, pinyin, nghĩa tiếng Việt...)"
-                class="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-9 py-2.5 text-sm text-paper outline-none focus:border-gold/60 focus:bg-white/[0.08] transition placeholder:text-paper/40"
-              />
-              <button id="grammar-search-clear" class="${gState.query ? "" : "hidden"} absolute right-3 top-2.5 text-paper/40 hover:text-paper p-0.5" title="Xóa tìm kiếm">
-                <i data-lucide="x" class="w-4 h-4"></i>
-              </button>
-            </div>
+    let resultsHtml = "";
+    if (gState.showComparisons) {
+      const filteredCmp = qLower
+        ? comparisons.filter(
+            (c) =>
+              c.pair.toLowerCase().includes(qLower) ||
+              c.itemA.label.toLowerCase().includes(qLower) ||
+              c.itemA.desc.toLowerCase().includes(qLower) ||
+              c.itemA.example.toLowerCase().includes(qLower) ||
+              c.itemB.label.toLowerCase().includes(qLower) ||
+              c.itemB.desc.toLowerCase().includes(qLower) ||
+              c.itemB.example.toLowerCase().includes(qLower)
+          )
+        : comparisons;
 
-            <button id="grammar-toggle-compare" class="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 border transition ${
-              gState.showComparisons
-                ? "bg-violet-500/25 border-violet-400/60 text-violet-200 shadow-sm"
-                : "glass border-white/15 text-paper/80 hover:border-violet-400/40"
-            }">
-              <i data-lucide="git-compare" class="w-4 h-4 text-violet-400"></i>
-              <span>Bảng so sánh dễ nhầm (${comparisons.length})</span>
-            </button>
-          </div>
-
-          <!-- Part Filter Pills -->
-          <div class="${gState.showComparisons ? "hidden" : "flex"} items-center gap-1.5 flex-wrap">
-            <button data-grammar-part="all" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
-              gState.partId === "all" ? "is-active" : ""
-            }">
-              Tất cả (${GRAMMAR_DATA.length})
-            </button>
-            ${parts
-              .map(
-                (p) => `
-                <button data-grammar-part="${p.id}" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
-                  gState.partId === p.id ? "is-active" : ""
-                }" title="${p.name}">
-                  ${p.short}
-                </button>
-              `
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <!-- Results Container -->
-        <div id="grammar-results-container"></div>
-      </div>
-    `;
-
-    const renderGrammarContent = () => {
-      const container = document.getElementById("grammar-results-container");
-      if (!container) return;
-
-      if (gState.showComparisons) {
-        const q = (gState.query || "").trim().toLowerCase();
-        const filteredCmp = q
-          ? comparisons.filter(
-              (c) =>
-                c.pair.toLowerCase().includes(q) ||
-                c.itemA.label.toLowerCase().includes(q) ||
-                c.itemA.desc.toLowerCase().includes(q) ||
-                c.itemA.example.toLowerCase().includes(q) ||
-                c.itemB.label.toLowerCase().includes(q) ||
-                c.itemB.desc.toLowerCase().includes(q) ||
-                c.itemB.example.toLowerCase().includes(q)
-            )
-          : comparisons;
-
-        if (!filteredCmp.length) {
-          container.innerHTML = `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cặp so sánh phù hợp.</div>`;
-          return;
-        }
-
-        container.innerHTML = `
+      resultsHtml = !filteredCmp.length
+        ? `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cặp so sánh phù hợp với "${activeQuery}".</div>`
+        : `
           <div class="mb-3 flex items-center justify-between">
             <h3 class="text-sm sm:text-base font-bold text-violet-300 flex items-center gap-2">
               <i data-lucide="git-compare" class="w-4 h-4"></i> Phần 11: Bảng so sánh các cấu trúc dễ nhầm
@@ -2676,33 +2437,29 @@
               .join("")}
           </div>
         `;
-      } else {
-        const q = (gState.query || "").trim().toLowerCase();
-        const filtered = GRAMMAR_DATA.filter((g) => {
-          if (gState.partId !== "all" && g.partId !== gState.partId) return false;
-          if (!q) return true;
-          const inExamples = (g.examples || []).some(
-            (ex) =>
-              (ex.zh || "").toLowerCase().includes(q) ||
-              (ex.pinyin || "").toLowerCase().includes(q) ||
-              (ex.vi || "").toLowerCase().includes(q)
-          );
-          return (
-            (g.title || "").toLowerCase().includes(q) ||
-            (g.meaning || "").toLowerCase().includes(q) ||
-            (g.formula || "").toLowerCase().includes(q) ||
-            (g.note || "").toLowerCase().includes(q) ||
-            (g.part || "").toLowerCase().includes(q) ||
-            inExamples
-          );
-        });
+    } else {
+      const filtered = GRAMMAR_DATA.filter((g) => {
+        if (gState.partId !== "all" && g.partId !== gState.partId) return false;
+        if (!qLower) return true;
+        const inExamples = (g.examples || []).some(
+          (ex) =>
+            (ex.zh || "").toLowerCase().includes(qLower) ||
+            (ex.pinyin || "").toLowerCase().includes(qLower) ||
+            (ex.vi || "").toLowerCase().includes(qLower)
+        );
+        return (
+          (g.title || "").toLowerCase().includes(qLower) ||
+          (g.meaning || "").toLowerCase().includes(qLower) ||
+          (g.formula || "").toLowerCase().includes(qLower) ||
+          (g.note || "").toLowerCase().includes(qLower) ||
+          (g.part || "").toLowerCase().includes(qLower) ||
+          inExamples
+        );
+      });
 
-        if (!filtered.length) {
-          container.innerHTML = `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cấu trúc ngữ pháp nào phù hợp với "${gState.query}".</div>`;
-          return;
-        }
-
-        container.innerHTML = `
+      resultsHtml = !filtered.length
+        ? `<div class="glass-card rounded-2xl p-8 text-center text-paper/50 text-sm">Không tìm thấy cấu trúc ngữ pháp nào phù hợp với "${activeQuery}".</div>`
+        : `
           <div class="mb-3 flex items-center justify-between text-xs text-paper/50">
             <span>Hiển thị <strong class="text-gold">${filtered.length}</strong> / ${GRAMMAR_DATA.length} cấu trúc ngữ pháp</span>
           </div>
@@ -2759,62 +2516,59 @@
               .join("")}
           </div>
         `;
-      }
+    }
 
-      container.onclick = (e) => {
-        const speakBtn = e.target.closest("[data-speak-text]");
-        if (speakBtn) {
-          speakChinese(speakBtn.dataset.speakText);
-          return;
-        }
-        const practiceBtn = e.target.closest("[data-practice-grammar]");
-        if (practiceBtn) {
-          const gId = Number(practiceBtn.dataset.practiceGrammar);
-          const item = GRAMMAR_DATA.find((x) => x.id === gId);
-          if (item) {
-            startSentenceModule(item);
-            switchView("sentence");
-          }
-        }
-      };
+    dom.views.grammar.innerHTML = `
+      <div class="space-y-5">
+        <div class="glass-card rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+          <div class="flex flex-wrap gap-3 items-center justify-between">
+            <div class="flex items-center gap-2 text-xs text-paper/65">
+              <i data-lucide="filter" class="w-4 h-4 text-gold"></i>
+              <span>${
+                activeQuery
+                  ? `Đang lọc theo từ khóa trên thanh tìm kiếm chính: <strong class="text-gold">"${activeQuery}"</strong>`
+                  : "Gõ vào ô tìm kiếm phía trên hoặc chọn nhóm ngữ pháp bên dưới"
+              }</span>
+              ${
+                activeQuery
+                  ? `<button type="button" data-grammar-clear-query class="text-xs text-vermillion hover:underline ml-1 font-semibold">Xóa lọc</button>`
+                  : ""
+              }
+            </div>
 
-      refreshIcons();
-    };
+            <button id="grammar-toggle-compare" class="shrink-0 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 border transition ${
+              gState.showComparisons
+                ? "bg-violet-500/25 border-violet-400/60 text-violet-200 shadow-sm"
+                : "glass border-white/15 text-paper/80 hover:border-violet-400/40"
+            }">
+              <i data-lucide="git-compare" class="w-4 h-4 text-violet-400"></i>
+              <span>Bảng so sánh dễ nhầm (${comparisons.length})</span>
+            </button>
+          </div>
 
-    renderGrammarContent();
+          <div class="${gState.showComparisons ? "hidden" : "flex"} items-center gap-1.5 flex-wrap">
+            <button data-grammar-part="all" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
+              gState.partId === "all" ? "is-active" : ""
+            }">
+              Tất cả (${GRAMMAR_DATA.length})
+            </button>
+            ${parts
+              .map(
+                (p) => `
+                <button data-grammar-part="${p.id}" class="grammar-part-pill rounded-xl px-3 py-1.5 text-xs ${
+                  gState.partId === p.id ? "is-active" : ""
+                }" title="${p.name}">
+                  ${p.short}
+                </button>
+              `
+              )
+              .join("")}
+          </div>
+        </div>
 
-    const searchInput = document.getElementById("grammar-search-input");
-    const clearBtn = document.getElementById("grammar-search-clear");
-    const debouncedGrammarSearch = debounce(() => {
-      renderGrammarContent();
-    }, 150);
-
-    searchInput?.addEventListener("input", () => {
-      gState.query = searchInput.value;
-      clearBtn?.classList.toggle("hidden", !gState.query);
-      debouncedGrammarSearch();
-    });
-
-    clearBtn?.addEventListener("click", () => {
-      gState.query = "";
-      if (searchInput) searchInput.value = "";
-      clearBtn.classList.add("hidden");
-      renderGrammarContent();
-      searchInput?.focus();
-    });
-
-    document.getElementById("grammar-toggle-compare")?.addEventListener("click", () => {
-      gState.showComparisons = !gState.showComparisons;
-      renderGrammar();
-    });
-
-    dom.views.grammar.querySelectorAll("[data-grammar-part]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        gState.partId = btn.dataset.grammarPart;
-        gState.showComparisons = false;
-        renderGrammar();
-      });
-    });
+        <div id="grammar-results-container">${resultsHtml}</div>
+      </div>
+    `;
   }
 
   // ============================================================
@@ -3512,7 +3266,8 @@
   // ============================================================
   function renderArcadeLobby() {
     const t = appState.typing;
-    const isAllLevels = t.selectedLevels.length >= 4;
+    const enabledLevelIds = DataStore.getEnabledLevels().map((l) => l.id);
+    const isAllLevels = t.selectedLevels.length >= enabledLevelIds.length;
 
     dom.views.typing.innerHTML = `
       <div class="arcade-container flex flex-col justify-between p-4 sm:p-6 md:p-8 animate-fade-in relative">
@@ -3541,7 +3296,7 @@
             <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${isAllLevels ? "is-active" : ""}" data-lobby-level="all">
               Tất cả HSK
             </button>
-            ${[1, 2, 3, 4]
+            ${enabledLevelIds
               .map(
                 (lvl) => `
                 <button class="game-pill rounded-xl px-3 py-1.5 text-xs font-semibold ${
@@ -3661,41 +3416,41 @@
       </div>
     `;
 
-    document.querySelectorAll("[data-lobby-level]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+    dom.views.typing.querySelectorAll("[data-lobby-level]").forEach((btn) => {
+      btn.onclick = () => {
         const lvl = btn.dataset.lobbyLevel;
         if (lvl === "all") {
-          t.selectedLevels = [1, 2, 3, 4];
+          t.selectedLevels = [...enabledLevelIds];
         } else {
           t.selectedLevels = [Number(lvl)];
         }
         t.selectedTopic = "all";
         renderArcadeLobby();
         refreshIcons();
-      });
+      };
     });
 
     const arcadeTopicSelect = document.getElementById("arcade-topic-select");
     if (arcadeTopicSelect) {
-      arcadeTopicSelect.addEventListener("change", (e) => {
+      arcadeTopicSelect.onchange = (e) => {
         t.selectedTopic = e.target.value;
-      });
+      };
     }
 
-    document.querySelectorAll("[data-lobby-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+    dom.views.typing.querySelectorAll("[data-lobby-mode]").forEach((btn) => {
+      btn.onclick = () => {
         t.playMode = btn.dataset.lobbyMode;
         renderArcadeLobby();
         refreshIcons();
-      });
+      };
     });
 
-    document.querySelectorAll("[data-start-game]").forEach((el) => {
-      el.addEventListener("click", () => {
+    dom.views.typing.querySelectorAll("[data-start-game]").forEach((el) => {
+      el.onclick = () => {
         const mode = el.dataset.startGame;
         startArcadeSession(mode);
         focusArcadeInput();
-      });
+      };
     });
   }
 
@@ -4943,55 +4698,62 @@
     }
   ];
 
-  // --- HÀM THỰC THI TRA CỨU TỪ ĐIỂN TẬP TRUNG (CENTRALIZED SEARCH) ---
-  function performDictionarySearch(term) {
-    const clean = cleanSearchQuery(term);
+  // --- HÀM THỰC THI TRA CỨU TỪ ĐIỂN TẬP TRUNG (SINGLE SEARCH SOURCE OF TRUTH) ---
+  function performDictionarySearch(term, { showFeedback = true, recordHistory = true } = {}) {
+    const clean = normalizeSearchKeyword(term);
     if (!clean) return;
 
     const d = appState.dict;
-    d.query = clean;
+    AppStore.setSearchQuery(clean, { normalize: true });
 
     // Tự động chuyển sang chế độ Tiếng Trung nếu từ khóa chứa chữ Hán
-    if (/[\u4e00-\u9fa5]/.test(clean)) {
+    if (/[\u4e00-\u9fff]/.test(clean)) {
       d.langMode = "cn";
     }
 
-    // Đóng toàn bộ các modal đang mở (bảng vẽ viết tay, quét ảnh OCR, bộ thủ, thẻ từ)
+    // Hủy mọi tiến trình nhận diện viết tay đang chờ và đóng modal
+    if (recognitionDebounceTimer) {
+      clearTimeout(recognitionDebounceTimer);
+      recognitionDebounceTimer = null;
+    }
+    HandwritingEngine.cancelPendingRecognition();
     d.activeModal = null;
-    d.handwritingStrokes = [];
-    d.handwritingCandidates = [];
-    d.handwritingSelectedChar = "";
+    AppStore.resetHandwritingModal();
+    AppStore.resetPracticeCanvas();
 
-    // Tìm kiếm kết quả từ vựng
+    // Chọn subtab phù hợp nhất theo kết quả tìm kiếm
     const words = searchDictWords(clean, d.langMode);
     if (words.length > 0) {
       d.activeSubTab = "vocab";
-    } else if (/[\u4e00-\u9fa5]/.test(clean)) {
-      // Nếu là chữ Hán đơn chưa có từ ghép tương ứng, tự động mở subtab Hán tự để xem số nét, bộ thủ và tập viết
+    } else if (/[\u4e00-\u9fff]/.test(clean)) {
       d.activeSubTab = "hanzi";
     } else {
       d.activeSubTab = "vocab";
     }
 
-    // Tách chữ Hán đầu tiên để kích hoạt hiển thị trong tab Hán tự
-    const chars = clean.match(/[\u4e00-\u9fa5]/g);
+    const chars = clean.match(/[\u4e00-\u9fff]/g);
     if (chars && chars.length) {
       d.selectedChar = chars[0];
     }
 
-    // Lưu vào lịch sử tra cứu gần đây (đã được làm sạch)
-    ProgressStore.addSearchHistory(clean);
-
-    // Render lại giao diện Từ điển (ẩn màn hình chờ, hiển thị trực tiếp kết quả)
-    renderDict();
-
-    // Đồng bộ vào đúng ô input tìm kiếm chính của Từ điển
-    const inputEl = document.getElementById("dict-search-input");
-    if (inputEl) {
-      inputEl.value = clean;
+    // Lưu từ khóa đã chuẩn hóa vào lịch sử "Tra cứu gần đây"
+    if (recordHistory) {
+      ProgressStore.addSearchHistory(clean);
     }
 
-    showToast(`Đã tra cứu: "${clean}"`, "success");
+    // Cập nhật đúng ô input tìm kiếm chính duy nhất (#search-input)
+    syncSearchBarUI({ forceInputValue: true });
+
+    // Chuyển sang view Từ điển (nếu đang ở tab khác) hoặc gọi thẳng renderDict() để hiển thị kết quả
+    if (appState.currentTab !== "dict") {
+      switchView("dict");
+    } else {
+      renderDict();
+    }
+
+    if (showFeedback) {
+      showToast(`Đã tra cứu: "${clean}"`, "success");
+    }
   }
 
   function searchDictWords(query, langMode = "cn") {
@@ -5132,6 +4894,7 @@
   }
 
   // --- RENDER CHÍNH CHO BỘ TỪ ĐIỂN TRA CỨU THÔNG MINH ---
+  // Sử dụng duy nhất #search-input ở Header làm nguồn sự thật (không tạo ô tìm kiếm trùng lặp)
   function renderDict() {
     if (dom.crumb) dom.crumb.textContent = "Tra cứu / Từ điển";
     if (dom.pageTitle) dom.pageTitle.textContent = "Từ điển Tra cứu thông minh HSK";
@@ -5139,22 +4902,18 @@
     const dictView = dom.views.dict || document.getElementById("view-dict");
     if (!dictView) return;
 
-    const prevInput = document.getElementById("dict-search-input");
-    const wasSearchFocused = document.activeElement && document.activeElement === prevInput;
-    const prevSelStart = wasSearchFocused ? prevInput.selectionStart : null;
-    const prevSelEnd = wasSearchFocused ? prevInput.selectionEnd : null;
+    // Gỡ canvas cũ trước khi vẽ lại DOM để giải phóng sạch listener
+    HandwritingEngine.unmountAllCanvases();
 
     const d = appState.dict;
-    const query = cleanSearchQuery(d.query || "");
+    const query = AppStore.getNormalizedSearchQuery();
     const hasQuery = Boolean(query);
 
-    // Lấy dữ liệu theo từ khóa nếu có
     const matchedWords = hasQuery ? searchDictWords(query, d.langMode) : [];
     const primaryWord = matchedWords[0] || null;
     const matchedSentences = hasQuery ? searchDictSentences(query, primaryWord) : [];
     const matchedCompounds = hasQuery ? searchDictCompounds(query, primaryWord) : [];
 
-    // Tách Hán tự cho subtab Hán tự (ưu tiên chữ có trong query để khi tra chữ đơn như 回, 母, 甲 hiển thị đúng)
     let characters = getCharacterBreakdown(query);
     if (primaryWord) {
       const pChars = getCharacterBreakdown(primaryWord);
@@ -5168,11 +4927,9 @@
       d.selectedChar = characters[0].char;
     }
 
-    // Lịch sử tra cứu
     const historyList = ProgressStore.getSearchHistory() || [];
     const visibleHistory = d.historyExpanded ? historyList : historyList.slice(0, 5);
 
-    // Điểm ngữ pháp khớp
     const matchedGrammar = hasQuery
       ? GRAMMAR_POINTS.filter((gp) =>
           gp.trigger.some(
@@ -5184,68 +4941,31 @@
         )
       : [];
 
-    // RENDER KHUNG GIAO DIỆN
     dictView.innerHTML = `
       <div class="max-w-4xl mx-auto space-y-6 animate-fade-in pb-12">
-        
-        <!-- HEADER TÌM KIẾM (HANZII/MAZII STYLE) -->
-        <div class="dict-search-container p-2.5 sm:p-3 flex items-center gap-2 sm:gap-3">
-          <button id="dict-btn-back" class="p-2 rounded-xl text-paper/60 hover:text-white hover:bg-white/10 transition shrink-0" title="Quay lại">
-            <i data-lucide="arrow-left" class="w-5 h-5"></i>
-          </button>
-
-          <div class="relative flex-1 flex items-center">
-            <i data-lucide="search" class="w-4 h-4 absolute left-2.5 text-paper/40 pointer-events-none"></i>
-            <input
-              id="dict-search-input"
-              type="text"
-              class="w-full bg-transparent pl-9 pr-8 py-2 text-sm sm:text-base text-paper placeholder:text-paper/35 outline-none font-medium"
-              placeholder="${
-                d.langMode === "cn"
-                  ? "Tìm Hán tự, Pinyin (ví dụ: 打, gongzuo, haode)..."
-                  : "Tìm nghĩa tiếng Việt (ví dụ: hoa, làm việc, bạn bè)..."
-              }"
-              value="${d.query}"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="off"
-              spellcheck="false"
-            />
-            ${
-              d.query
-                ? `<button id="dict-btn-clear" class="absolute right-2 p-1 text-paper/40 hover:text-paper rounded-full transition" title="Xóa">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                  </button>`
-                : ""
-            }
-          </div>
-
-          <!-- Nút gạt chuyển đổi ngôn ngữ cn | vi -->
-          <div id="dict-lang-toggle" class="dict-lang-toggle shrink-0" title="Chuyển chế độ tìm kiếm Tiếng Trung / Tiếng Việt">
-            <span class="${d.langMode === "cn" ? "active" : "text-paper/60"}">cn</span>
-            <span class="${d.langMode === "vi" ? "active" : "text-paper/60"}">vi</span>
-          </div>
-        </div>
-
-        <!-- HÀNG 5 NÚT CÔNG CỤ VIÊN NHỘNG (PILL BUTTONS MÀU XANH LAM TỐI) -->
+        <!-- THANH CÔNG CỤ TRA CỨU ĐA PHƯƠNG THỨC (Liên kết trực tiếp với ô tìm kiếm chính duy nhất) -->
         <div class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 -mx-2 px-2">
-          <button id="dict-btn-ocr" class="dict-pill-btn shrink-0">
+          <button id="dict-btn-back" type="button" class="dict-pill-btn shrink-0" title="Quay về Học từ vựng">
+            <i data-lucide="arrow-left" class="w-4 h-4 text-paper/75"></i>
+            <span>Học từ</span>
+          </button>
+          <button id="dict-btn-ocr" type="button" class="dict-pill-btn shrink-0">
             <i data-lucide="camera" class="w-4 h-4 text-sky-400"></i>
             <span>Quét ảnh</span>
           </button>
-          <button id="dict-btn-voice" class="dict-pill-btn shrink-0 ${d.isListening ? "voice-listening-pulse !border-red-500 !bg-red-950/70" : ""}">
+          <button id="dict-btn-voice" type="button" class="dict-pill-btn shrink-0 ${d.isListening ? "voice-listening-pulse !border-red-500 !bg-red-950/70" : ""}">
             <i data-lucide="${d.isListening ? "mic-off" : "mic"}" class="w-4 h-4 ${d.isListening ? "text-red-400" : "text-emerald-400"}"></i>
             <span>${d.isListening ? "Đang nghe..." : "Giọng nói"}</span>
           </button>
-          <button id="dict-btn-draw" class="dict-pill-btn shrink-0">
+          <button id="dict-btn-draw" type="button" class="dict-pill-btn shrink-0">
             <i data-lucide="pen-tool" class="w-4 h-4 text-amber-400"></i>
             <span>Viết tay</span>
           </button>
-          <button id="dict-btn-radicals" class="dict-pill-btn shrink-0">
+          <button id="dict-btn-radicals" type="button" class="dict-pill-btn shrink-0">
             <i data-lucide="puzzle" class="w-4 h-4 text-purple-400"></i>
             <span>Ghép từ / Bộ thủ</span>
           </button>
-          <button id="dict-btn-favs" class="dict-pill-btn shrink-0">
+          <button id="dict-btn-favs" type="button" class="dict-pill-btn shrink-0">
             <i data-lucide="star" class="w-4 h-4 text-gold"></i>
             <span>Thẻ từ của tôi</span>
           </button>
@@ -5256,7 +4976,6 @@
             ? `
             <!-- ================= MÀN HÌNH CHỜ (DASHBOARD TRA CỨU) ================= -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
-              
               <!-- CARD 1: TRA CỨU GẦN ĐÂY -->
               <div class="dict-card-dark p-4 sm:p-5 flex flex-col justify-between">
                 <div>
@@ -5267,7 +4986,7 @@
                     </div>
                     ${
                       historyList.length
-                        ? `<button id="dict-btn-clear-history" class="text-[11px] text-paper/40 hover:text-vermillion transition" title="Xóa toàn bộ lịch sử">
+                        ? `<button id="dict-btn-clear-history" type="button" class="text-[11px] text-paper/40 hover:text-vermillion transition" title="Xóa toàn bộ lịch sử">
                             Xóa hết
                           </button>`
                         : ""
@@ -5280,12 +4999,12 @@
                         ? visibleHistory
                             .map(
                               (term) => `
-                              <div class="dict-history-row" data-history-term="${term}">
+                              <div class="dict-history-row" data-history-term="${term.replace(/"/g, "&quot;")}">
                                 <div class="flex items-center gap-3 min-w-0">
                                   <i data-lucide="search" class="w-3.5 h-3.5 text-paper/30 shrink-0"></i>
                                   <span class="hanzi text-sm sm:text-base font-semibold text-paper/90 hover:text-gold transition truncate">${term}</span>
                                 </div>
-                                <button class="dict-btn-del-history p-1 text-paper/30 hover:text-vermillion rounded transition shrink-0" data-del-term="${term}" title="Xóa từ này">
+                                <button type="button" class="dict-btn-del-history p-1 text-paper/30 hover:text-vermillion rounded transition shrink-0" data-del-term="${term.replace(/"/g, "&quot;")}" title="Xóa từ này">
                                   <i data-lucide="x" class="w-3.5 h-3.5"></i>
                                 </button>
                               </div>
@@ -5302,7 +5021,7 @@
 
                 ${
                   historyList.length > 5
-                    ? `<button id="dict-btn-toggle-history" class="mt-3 pt-3 border-t border-white/5 w-full text-center text-xs font-semibold text-gold/80 hover:text-gold flex items-center justify-center gap-1 transition">
+                    ? `<button id="dict-btn-toggle-history" type="button" class="mt-3 pt-3 border-t border-white/5 w-full text-center text-xs font-semibold text-gold/80 hover:text-gold flex items-center justify-center gap-1 transition">
                         <span>${d.historyExpanded ? "Thu gọn ⌃" : `Xem thêm (${historyList.length - 5}) ⌄`}</span>
                       </button>`
                     : ""
@@ -5325,16 +5044,16 @@
                       idx === 0
                         ? "bg-amber-500 text-ink font-bold shadow-sm"
                         : idx === 1
-                        ? "bg-slate-300 text-ink font-bold shadow-sm"
-                        : idx === 2
-                        ? "bg-amber-700 text-white font-bold"
-                        : "bg-white/10 text-paper/70";
+                          ? "bg-slate-300 text-ink font-bold shadow-sm"
+                          : idx === 2
+                            ? "bg-amber-700 text-white font-bold"
+                            : "bg-white/10 text-paper/70";
                     return `
                       <div class="dict-hot-item" data-hot-term="${item.hanzi}">
                         <div class="flex items-center gap-2.5 min-w-0">
                           <span class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${rankColor} shrink-0">${
-                      idx + 1
-                    }</span>
+                            idx + 1
+                          }</span>
                           <div class="min-w-0 truncate">
                             <span class="hanzi text-sm font-bold text-paper">${item.hanzi}</span>
                             <span class="text-[11px] text-paper/50 ml-1 font-mono">${item.pinyin}</span>
@@ -5346,94 +5065,72 @@
                   }).join("")}
                 </div>
               </div>
-
             </div>`
             : `
             <!-- ================= MÀN HÌNH KẾT QUẢ LIVE SEARCH ================= -->
             <div class="space-y-5 animate-fade-in">
-              
-              <!-- THANH TABS PHÂN LOẠI NẰM NGANG -->
               <div class="dict-subtabs-bar">
-                <button class="dict-subtab-btn ${d.activeSubTab === "vocab" ? "active" : ""}" data-subtab="vocab">
+                <button type="button" class="dict-subtab-btn ${d.activeSubTab === "vocab" ? "active" : ""}" data-subtab="vocab">
                   <span>Từ vựng</span>
                   <span class="text-xs text-paper/40 ml-1 font-mono">(${matchedWords.length})</span>
                 </button>
-                <button class="dict-subtab-btn ${d.activeSubTab === "hanzi" ? "active" : ""}" data-subtab="hanzi">
+                <button type="button" class="dict-subtab-btn ${d.activeSubTab === "hanzi" ? "active" : ""}" data-subtab="hanzi">
                   <span>Hán tự</span>
                   <span class="text-xs text-paper/40 ml-1 font-mono">(${characters.length})</span>
                 </button>
-                <button class="dict-subtab-btn ${d.activeSubTab === "grammar" ? "active" : ""}" data-subtab="grammar">
+                <button type="button" class="dict-subtab-btn ${d.activeSubTab === "grammar" ? "active" : ""}" data-subtab="grammar">
                   <span>Ngữ pháp</span>
                   ${matchedGrammar.length ? `<span class="text-xs text-gold ml-1 font-mono">(${matchedGrammar.length})</span>` : ""}
                 </button>
-                <button class="dict-subtab-btn ${d.activeSubTab === "sentence" ? "active" : ""}" data-subtab="sentence">
+                <button type="button" class="dict-subtab-btn ${d.activeSubTab === "sentence" ? "active" : ""}" data-subtab="sentence">
                   <span>Mẫu câu</span>
                   <span class="text-xs text-paper/40 ml-1 font-mono">(${matchedSentences.length})</span>
                 </button>
-                <button class="dict-subtab-btn ${d.activeSubTab === "compound" ? "active" : ""}" data-subtab="compound">
+                <button type="button" class="dict-subtab-btn ${d.activeSubTab === "compound" ? "active" : ""}" data-subtab="compound">
                   <span>Kết hợp từ</span>
                   <span class="text-xs text-paper/40 ml-1 font-mono">(${matchedCompounds.length})</span>
                 </button>
               </div>
 
-              <!-- NỘI DUNG TỪNG SUBTAB -->
               <div class="mt-4">
                 ${
                   d.activeSubTab === "vocab"
                     ? renderDictVocabTab(matchedWords, primaryWord, matchedSentences.length, matchedCompounds.length)
                     : d.activeSubTab === "hanzi"
-                    ? renderDictHanziTab(characters, d.selectedChar, d.showStrokeGuide)
-                    : d.activeSubTab === "grammar"
-                    ? renderDictGrammarTab(matchedGrammar, primaryWord, query)
-                    : d.activeSubTab === "sentence"
-                    ? renderDictSentenceTab(matchedSentences, query, primaryWord)
-                    : renderDictCompoundTab(matchedCompounds, primaryWord)
+                      ? renderDictHanziTab(characters, d.selectedChar, d.practice.showGuide)
+                      : d.activeSubTab === "grammar"
+                        ? renderDictGrammarTab(matchedGrammar, primaryWord, query)
+                        : d.activeSubTab === "sentence"
+                          ? renderDictSentenceTab(matchedSentences, query, primaryWord)
+                          : renderDictCompoundTab(matchedCompounds, primaryWord)
                 }
               </div>
-
             </div>`
         }
 
-        <!-- MODAL HIỂN THỊ TƯƠNG TÁC (NẾU ACTIVE) -->
         ${
           d.activeModal === "ocr"
             ? renderOcrModal()
             : d.activeModal === "draw"
-            ? renderHandwritingModal(d.showStrokeGuide)
-            : d.activeModal === "radicals"
-            ? renderRadicalsModal()
-            : d.activeModal === "favs"
-            ? renderFavoritesModal()
-            : ""
+              ? renderHandwritingModal()
+              : d.activeModal === "radicals"
+                ? renderRadicalsModal()
+                : d.activeModal === "favs"
+                  ? renderFavoritesModal()
+                  : ""
         }
-
       </div>
     `;
 
-    // GẮN SỰ KIỆN TƯƠNG TÁC
-    initDictEventListeners(query, primaryWord);
+    mountActiveDictCanvases();
     refreshIcons();
-
-    if (wasSearchFocused) {
-      const nextInput = document.getElementById("dict-search-input");
-      if (nextInput) {
-        nextInput.focus({ preventScroll: true });
-        if (prevSelStart !== null && prevSelEnd !== null && typeof nextInput.setSelectionRange === "function") {
-          try {
-            nextInput.setSelectionRange(prevSelStart, prevSelEnd);
-          } catch {
-            // Bỏ qua nếu loại input không hỗ trợ setSelectionRange
-          }
-        }
-      }
-    }
   }
 
   // --- SUBTAB 1: TỪ VỰNG CHI TIẾT & KẾT QUẢ KHỚP ---
   function renderDictVocabTab(matchedWords, primaryWord, sentenceCount, compoundCount) {
-    const qClean = cleanSearchQuery(appState.dict.query);
+    const qClean = AppStore.getNormalizedSearchQuery();
     if (!primaryWord) {
-      const singleChar = qClean.length === 1 && /[\u4e00-\u9fa5]/.test(qClean) ? qClean : null;
+      const singleChar = qClean.length === 1 && /[\u4e00-\u9fff]/.test(qClean) ? qClean : null;
       if (singleChar) {
         const sino = SINO_VIET_DICT[singleChar] || "---";
         return `
@@ -5599,19 +5296,24 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
           <!-- BẢNG TẬP VẼ CHỮ HÁN TRÊN KHUNG MỄ TỰ CÁCH (米字格) -->
           <div class="dict-card-dark p-5 sm:p-6 flex flex-col items-center">
-            <div class="w-full flex items-center justify-between mb-4">
-              <span class="text-xs uppercase tracking-wider text-gold font-bold">Khung tập viết (米字格)</span>
+            <div class="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
               <div class="flex items-center gap-2">
-                <button id="dict-btn-toggle-guide" class="text-xs glass px-2.5 py-1 rounded-lg ${
+                <span class="text-xs uppercase tracking-wider text-gold font-bold">Khung tập viết (米字格)</span>
+                <span id="practice-stroke-count" class="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-paper/70 font-mono">
+                  ${appState.dict.practice.strokes.length} nét
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="dict-btn-toggle-guide" type="button" class="text-xs glass px-2.5 py-1 rounded-lg ${
                   showGuide ? "text-gold border-gold/40" : "text-paper/40"
                 } transition" title="Bật/tắt chữ mẫu mờ bên dưới">
                   ${showGuide ? "Ẩn mẫu" : "Hiện mẫu"}
                 </button>
-                <button id="dict-btn-undo-stroke" class="text-xs glass px-2.5 py-1 rounded-lg text-paper/70 hover:text-white transition" title="Hoàn tác nét">
+                <button id="dict-btn-undo-stroke" type="button" class="text-xs glass px-2.5 py-1 rounded-lg text-paper/70 hover:text-white transition" title="Hoàn tác nét">
                   Hoàn tác
                 </button>
-                <button id="dict-btn-clear-canvas" class="text-xs glass px-2.5 py-1 rounded-lg text-vermillion/90 hover:text-vermillion transition" title="Xóa toàn bộ">
-                  Xóa nét
+                <button id="dict-btn-clear-canvas" type="button" class="text-xs glass px-2.5 py-1 rounded-lg text-vermillion/90 hover:text-vermillion transition" title="Xóa toàn bộ">
+                  Xóa hết
                 </button>
               </div>
             </div>
@@ -5904,99 +5606,58 @@
     `;
   }
 
-  // --- MODAL 2: ✏️ VIẾT TAY (CANVAS DRAWING PAD & REAL-TIME RECOGNITION) ---
-  const DEFAULT_HANDWRITING_CHARS = ["一", "人", "大", "天", "口", "日", "月", "木", "中", "学", "好", "水", "火", "门"];
+  // --- MODAL 2: ✏️ VIẾT TAY (POINTER EVENTS CANVAS & SEPARATED ONLINE / HONEST OFFLINE RECOGNITION) ---
+  let recognitionDebounceTimer = null;
 
-  const OFFLINE_STROKE_MAP = {
-    1: ["一", "乙"],
-    2: ["二", "十", "人", "入", "八", "九", "几", "儿", "了", "力", "又", "七"],
-    3: ["三", "口", "山", "大", "小", "上", "下", "个", "也", "女", "子", "么", "门", "工", "千", "万", "久"],
-    4: ["不", "中", "天", "太", "月", "日", "水", "火", "木", "车", "手", "文", "开", "友", "分", "六", "五", "四", "牛", "毛"],
-    5: ["去", "叫", "正", "生", "本", "白", "右", "左", "出", "打", "北", "包", "号", "句", "市", "立", "半", "冬", "平", "以"],
-    6: ["多", "在", "同", "吃", "后", "好", "会", "有", "西", "年", "买", "回", "字", "名", "自", "米", "老", "先", "关", "动"],
-    7: ["还", "远", "近", "连", "进", "你", "我", "作", "住", "听", "冷", "应", "完", "每", "体", "弟", "别", "张", "条", "求"],
-    8: ["和", "学", "店", "爸", "国", "画", "明", "朋", "经", "知", "话", "妹", "果", "视", "服", "房", "雨", "玩", "定", "空"],
-    9: ["看", "说", "便", "南", "面", "给", "想", "度", "查", "音", "段", "很", "是", "重", "点", "觉", "急", "前", "客", "界"],
-    10: ["家", "准", "备", "真", "校", "高", "哥", "桌", "起", "能", "钱", "笑", "请", "病", "通", "特", "拿", "海", "酒", "原"],
-    11: ["做", "常", "教", "黄", "得", "情", "排", "船", "猫", "理", "眼", "着", "甜", "蛋", "接", "累", "望", "宿", "假", "康"],
-    12: ["期", "菜", "喜", "喝", "散", "答", "最", "超", "黑", "就", "复", "等", "越", "短", "晴", "然", "街", "棒", "硬", "强"],
-    13: ["新", "想", "感", "照", "错", "睡", "跳", "跟", "意", "解", "路", "零", "暖", "满", "输", "勤", "简", "楼", "静", "微"],
-    14: ["漂", "精", "慢", "端", "酸", "模", "赛", "管", "算", "通", "演", "碧", "需", "愿", "察", "静", "旗"],
-    15: ["题", "颜", "熟", "懂", "糖", "镜", "餐", "操", "繁", "翻", "赞", "警", "露", "囊", "衢"],
-  };
-
-  let cachedHskSingleHanziSet = null;
-  function getHskSingleHanziSet() {
-    if (cachedHskSingleHanziSet) return cachedHskSingleHanziSet;
-    const set = new Set();
-    const list = typeof VOCAB_DATA !== "undefined" && Array.isArray(VOCAB_DATA) ? VOCAB_DATA : [];
-    list.forEach((item) => {
-      if (!item?.word) return;
-      for (const ch of item.word) {
-        if (/[\u4e00-\u9fa5]/.test(ch)) {
-          set.add(ch);
-        }
-      }
-    });
-    cachedHskSingleHanziSet = set;
-    return set;
-  }
-
-  function getOfflineHandwritingCandidates(strokeCount) {
-    if (!strokeCount || strokeCount <= 0) return DEFAULT_HANDWRITING_CHARS;
-    const baseList =
-      strokeCount in OFFLINE_STROKE_MAP
-        ? OFFLINE_STROKE_MAP[strokeCount]
-        : strokeCount > 15
-          ? OFFLINE_STROKE_MAP[15]
-          : DEFAULT_HANDWRITING_CHARS;
-
-    const hskSet = getHskSingleHanziSet();
-    if (hskSet.size === 0) return baseList;
-
-    const inHsk = [];
-    const others = [];
-    baseList.forEach((ch) => {
-      if (hskSet.has(ch)) inHsk.push(ch);
-      else others.push(ch);
-    });
-    return [...inHsk, ...others];
-  }
-
-  function renderHandwritingModal(showGuide) {
-    const d = appState.dict;
-    const currentCandidates = d.handwritingCandidates.length > 0 ? d.handwritingCandidates : DEFAULT_HANDWRITING_CHARS;
-    const strokeCount = d.handwritingStrokes.length;
+  function renderHandwritingModal() {
+    const hw = appState.dict.handwriting;
+    const strokeCount = hw.strokes.length;
+    const currentCandidates =
+      hw.candidates && hw.candidates.length > 0 ? hw.candidates : HandwritingEngine.DEFAULT_CANDIDATES;
     const activeChar =
-      d.handwritingSelectedChar && currentCandidates.includes(d.handwritingSelectedChar)
-        ? d.handwritingSelectedChar
-        : d.handwritingCandidates.length > 0
-          ? d.handwritingCandidates[0]
+      hw.selectedChar && currentCandidates.includes(hw.selectedChar)
+        ? hw.selectedChar
+        : strokeCount > 0 && currentCandidates.length > 0
+          ? currentCandidates[0]
           : "";
+
+    const statusBadgeClass =
+      hw.mode === "online"
+        ? "text-emerald-400 border-emerald-500/35 bg-emerald-500/10"
+        : hw.mode === "offline"
+          ? "text-amber-300 border-amber-500/35 bg-amber-500/10"
+          : hw.mode === "recognizing"
+            ? "text-amber-400 border-amber-400/30 bg-amber-500/10"
+            : "text-paper/60 border-white/10 bg-white/5";
+
+    const engineBadgeClass =
+      hw.mode === "online"
+        ? "text-emerald-400"
+        : hw.mode === "offline"
+          ? "text-amber-300"
+          : "text-paper/45";
 
     return `
       <div class="dict-modal-overlay" id="dict-draw-modal-backdrop">
         <div class="dict-modal-card p-4 sm:p-6 space-y-3.5 sm:space-y-4">
-          <!-- Header Modal -->
           <div class="flex items-center justify-between pb-3 border-b border-white/10">
             <div class="flex items-center gap-2">
               <i data-lucide="pen-tool" class="w-5 h-5 text-amber-400 shrink-0"></i>
               <div>
                 <h3 class="text-base font-bold text-paper">Bảng vẽ viết tay chữ Hán</h3>
-                <p class="text-[11px] text-paper/45">Nhận diện thời gian thực (Google IME &amp; dự phòng HSK Offline)</p>
+                <p class="text-[11px] text-paper/45">Nhận diện qua dịch vụ cấu hình hoặc gợi ý cục bộ theo số nét</p>
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <span id="handwriting-stroke-count" class="text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-paper/75 font-mono">
+              <span id="handwriting-stroke-count" class="text-xs px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-paper/80 font-mono">
                 ${strokeCount} nét
               </span>
-              <button class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg transition" title="Đóng bảng vẽ" aria-label="Đóng bảng vẽ">
+              <button type="button" class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg transition" title="Đóng bảng vẽ" aria-label="Đóng bảng vẽ">
                 <i data-lucide="x" class="w-5 h-5"></i>
               </button>
             </div>
           </div>
 
-          <!-- Canvas Khung Mễ Tự Cách (米字格) -->
           <div class="flex flex-col items-center">
             <div class="mizige-box" id="modal-mizige-wrap">
               <div class="mizige-lines"></div>
@@ -6004,57 +5665,67 @@
               <canvas id="modal-draw-canvas" width="280" height="280" class="handwriting-canvas absolute inset-0 z-10"></canvas>
             </div>
 
-            <!-- Nút chức năng dưới bảng vẽ -->
             <div class="w-full max-w-[280px] flex items-center justify-between gap-2 mt-3">
-              <button id="modal-btn-undo-draw" class="glass px-2.5 py-1.5 rounded-xl text-xs text-paper/80 hover:text-white flex items-center gap-1 transition" title="Hoàn tác nét gần nhất">
+              <button id="modal-btn-undo-draw" type="button" class="glass px-2.5 py-1.5 rounded-xl text-xs text-paper/80 hover:text-white flex items-center gap-1 transition" title="Hoàn tác nét gần nhất">
                 <i data-lucide="undo-2" class="w-3.5 h-3.5"></i> Hoàn tác
               </button>
-              <button id="modal-btn-clear-draw" class="glass px-2.5 py-1.5 rounded-xl text-xs text-vermillion/90 hover:text-vermillion hover:bg-vermillion/10 flex items-center gap-1 transition" title="Xóa toàn bộ nét vẽ">
+              <button id="modal-btn-clear-draw" type="button" class="glass px-2.5 py-1.5 rounded-xl text-xs text-vermillion/90 hover:text-vermillion hover:bg-vermillion/10 flex items-center gap-1 transition" title="Xóa toàn bộ nét vẽ">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa hết
               </button>
-              <button id="modal-btn-search-first" class="bg-gold hover:bg-gold-light text-slate-950 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition shadow-lg shadow-gold/20 ${
+              <button id="modal-btn-search-first" type="button" class="bg-gold hover:bg-gold-light text-slate-950 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition shadow-lg shadow-gold/20 ${
                 activeChar ? "" : "opacity-50 cursor-not-allowed"
               }" ${activeChar ? "" : "disabled"} title="Tra cứu chữ đang chọn">
-                <i data-lucide="search" class="w-3.5 h-3.5"></i> ${activeChar ? `Tìm "${activeChar}"` : "Chọn hoặc vẽ chữ"}
+                <i data-lucide="search" class="w-3.5 h-3.5"></i> ${activeChar ? `Tìm "${activeChar}"` : "Viết hoặc chọn chữ"}
               </button>
             </div>
           </div>
 
-          <!-- Gợi ý chữ Hán nhận diện -->
           <div class="pt-3 border-t border-white/10 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="text-xs text-paper/60 font-medium shrink-0">Gợi ý:</span>
-                <span id="handwriting-status-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-paper/60 font-medium truncate">
-                  ${strokeCount > 0 ? "✓ Đã nhận diện" : "✍️ Hãy viết chữ vào ô"}
+                <span class="text-xs text-paper/60 font-medium shrink-0">${strokeCount > 0 ? "Gợi ý:" : "Mẫu nhanh:"}</span>
+                <span id="handwriting-status-badge" class="text-[11px] px-2 py-0.5 rounded-full border font-medium truncate ${statusBadgeClass}">
+                  ${hw.statusLabel}
                 </span>
               </div>
-              <span id="handwriting-engine-badge" class="text-[10px] text-paper/45 font-mono shrink-0">
-                Google IME &amp; HSK
+              <span id="handwriting-engine-badge" class="text-[10px] font-mono shrink-0 ${engineBadgeClass}">
+                ${hw.engineLabel}
               </span>
             </div>
 
             <div id="handwriting-candidates-container" class="flex flex-wrap gap-2 max-h-28 overflow-y-auto p-1">
-              ${currentCandidates
-                .map((char, idx) => {
-                  const isFirst = strokeCount > 0 && idx === 0;
-                  const isActive = char === activeChar;
-                  return `
-                    <button type="button" aria-pressed="${isActive ? "true" : "false"}" class="handwriting-cand-btn ${
-                      isFirst ? "handwriting-cand-first ring-2 ring-gold/40" : ""
-                    } ${isActive ? "handwriting-cand-active" : ""} w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
-                      data-select-handwriting-char="${char}" title="Chạm để chọn chữ ${char} (chạm đúp để tra ngay)">
-                      ${char}
-                    </button>
-                  `;
-                })
-                .join("")}
+              ${renderHandwritingCandidatesHtml(currentCandidates, activeChar, strokeCount > 0)}
             </div>
-            <p class="text-[10px] text-paper/40 text-center">Chạm 1 lần để chọn chữ, bấm nút Tìm (hoặc chạm đúp) để tra cứu</p>
+            <p class="text-[10px] text-paper/40 text-center">Chạm vào chữ gợi ý hoặc bấm nút Tìm để tra cứu ngay</p>
           </div>
         </div>
       </div>
     `;
+  }
+
+  function renderHandwritingCandidatesHtml(chars, activeChar, hasStrokes) {
+    if (!chars || !chars.length) {
+      return `
+        <div class="w-full py-2 text-center text-xs text-paper/40 italic">
+          Chưa có gợi ý phù hợp, vui lòng vẽ tiếp hoặc hoàn tác...
+        </div>
+      `;
+    }
+
+    return chars
+      .map((char, idx) => {
+        const isFirst = hasStrokes && idx === 0;
+        const isActive = char === activeChar;
+        return `
+          <button type="button" aria-pressed="${isActive ? "true" : "false"}" class="handwriting-cand-btn ${
+            isFirst ? "handwriting-cand-first ring-2 ring-gold/40" : ""
+          } ${isActive ? "handwriting-cand-active" : ""} w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
+            data-select-handwriting-char="${char}" title="Tra cứu chữ ${char}">
+            ${char}
+          </button>
+        `;
+      })
+      .join("");
   }
 
   // --- MODAL 3: 🧩 GHÉP TỪ & BỘ THỦ (RADICALS) ---
@@ -6067,13 +5738,13 @@
               <i data-lucide="puzzle" class="w-5 h-5 text-purple-400"></i>
               <h3 class="text-base font-bold text-paper">Tra cứu theo 24 Bộ thủ thông dụng</h3>
             </div>
-            <button class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg">
+            <button type="button" class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg">
               <i data-lucide="x" class="w-5 h-5"></i>
             </button>
           </div>
 
           <p class="text-xs text-paper/60">
-            Nhấp vào bất kỳ bộ thủ nào để lọc toàn bộ từ vựng HSK 1 - 4 có chứa bộ thủ hoặc nghĩa liên quan:
+            Nhấp vào bất kỳ bộ thủ nào để lọc toàn bộ từ vựng HSK có chứa bộ thủ hoặc nghĩa liên quan:
           </p>
 
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[55vh] overflow-y-auto pr-1">
@@ -6106,7 +5777,7 @@
               <i data-lucide="star" class="w-5 h-5 text-gold fill-gold"></i>
               <h3 class="text-base font-bold text-paper">Thẻ từ của tôi (${favWords.length})</h3>
             </div>
-            <button class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg">
+            <button type="button" class="dict-btn-close-modal p-1.5 text-paper/50 hover:text-white rounded-lg">
               <i data-lucide="x" class="w-5 h-5"></i>
             </button>
           </div>
@@ -6128,7 +5799,7 @@
 
                         <div class="flex items-center gap-2 shrink-0">
                           <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-paper/50 font-semibold">HSK ${w.level}</span>
-                          <button class="flash-speaker-btn w-8 h-8" data-dict-speak="${w.hanzi}" title="Nghe">
+                          <button type="button" class="flash-speaker-btn w-8 h-8" data-dict-speak="${w.hanzi}" title="Nghe">
                             <i data-lucide="volume-2" class="w-3.5 h-3.5 text-gold"></i>
                           </button>
                         </div>
@@ -6147,710 +5818,146 @@
     `;
   }
 
-  // --- SỰ KIỆN TƯƠNG TÁC CHO BỘ TỪ ĐIỂN ---
-  function initDictEventListeners(query, primaryWord) {
-    const d = appState.dict;
+  // --- MOUNT CANVAS BẢNG VẼ & KHUNG TẬP VIẾT (ZERO DUPLICATE LISTENERS) ---
+  function updateHandwritingModalUI() {
+    const hw = appState.dict.handwriting;
+    const strokeCount = hw.strokes.length;
 
-    // 1. Nút quay lại
-    document.getElementById("dict-btn-back")?.addEventListener("click", () => {
-      switchView("study");
-    });
+    const countBadge = document.getElementById("handwriting-stroke-count");
+    if (countBadge) countBadge.textContent = `${strokeCount} nét`;
 
-    // 2. Ô tìm kiếm live search với auto-focus
-    const searchIn = document.getElementById("dict-search-input");
-    if (searchIn) {
-      const debouncedDictSearch = debounce((val) => {
-        d.query = val;
-        if (val.trim()) {
-          ProgressStore.addSearchHistory(val.trim());
-        }
-        renderDict();
-      }, 200);
-
-      searchIn.addEventListener("input", (e) => {
-        debouncedDictSearch(e.target.value);
-      });
-
-      searchIn.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          performDictionarySearch(searchIn.value);
-        }
-      });
-
-      // Auto-focus khi mở view mà chưa có từ khóa
-      if (!query) {
-        setTimeout(() => searchIn.focus(), 80);
-      }
+    const statusBadge = document.getElementById("handwriting-status-badge");
+    if (statusBadge) {
+      statusBadge.className = `text-[11px] px-2 py-0.5 rounded-full border font-medium truncate ${
+        hw.mode === "online"
+          ? "text-emerald-400 border-emerald-500/35 bg-emerald-500/10"
+          : hw.mode === "offline"
+            ? "text-amber-300 border-amber-500/35 bg-amber-500/10"
+            : hw.mode === "recognizing"
+              ? "text-amber-400 border-amber-400/30 bg-amber-500/10"
+              : "text-paper/60 border-white/10 bg-white/5"
+      }`;
+      statusBadge.textContent = hw.statusLabel;
     }
 
-    // Nút xóa từ khóa ✕
-    document.getElementById("dict-btn-clear")?.addEventListener("click", () => {
-      d.query = "";
-      renderDict();
-    });
-
-    // 3. Nút gạt chuyển đổi ngôn ngữ cn | vi
-    document.getElementById("dict-lang-toggle")?.addEventListener("click", () => {
-      d.langMode = d.langMode === "cn" ? "vi" : "cn";
-      renderDict();
-      showToast(`Chuyển sang tìm kiếm ${d.langMode === "cn" ? "Tiếng Trung / Pinyin" : "Nghĩa Tiếng Việt"}`);
-    });
-
-    // 4. Các nút Pill Tools
-    document.getElementById("dict-btn-ocr")?.addEventListener("click", () => {
-      d.activeModal = "ocr";
-      renderDict();
-    });
-
-    document.getElementById("dict-btn-draw")?.addEventListener("click", () => {
-      d.activeModal = "draw";
-      d.handwritingStrokes = [];
-      d.handwritingCandidates = [];
-      d.handwritingSelectedChar = "";
-      renderDict();
-      initCanvasDrawing("modal-draw-canvas");
-    });
-
-    document.getElementById("dict-btn-radicals")?.addEventListener("click", () => {
-      d.activeModal = "radicals";
-      renderDict();
-    });
-
-    document.getElementById("dict-btn-favs")?.addEventListener("click", () => {
-      d.activeModal = "favs";
-      renderDict();
-    });
-
-    // 5. Nút Giọng nói (Web Speech Recognition API)
-    document.getElementById("dict-btn-voice")?.addEventListener("click", () => {
-      toggleDictVoiceRecognition();
-    });
-
-    // 6. Subtabs chuyển đổi
-    document.querySelectorAll(".dict-subtab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        d.activeSubTab = btn.dataset.subtab;
-        renderDict();
-      });
-    });
-
-    // 7. Phím nhảy nhanh sang subtab từ thẻ chính
-    document.querySelectorAll("[data-quick-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        d.activeSubTab = btn.dataset.quickTab;
-        renderDict();
-      });
-    });
-
-    // 8. Chọn chữ Hán trong subtab Hán tự
-    document.querySelectorAll("[data-pick-char]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        d.selectedChar = btn.dataset.pickChar;
-        d.handwritingStrokes = [];
-        renderDict();
-      });
-    });
-
-    // 9. Nút Đánh dấu sao yêu thích từ vựng
-    document.querySelectorAll("[data-dict-toggle-fav]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const wordId = btn.dataset.dictToggleFav;
-        const levelId = btn.dataset.dictLevel;
-        const next = ProgressStore.toggleFavorite(levelId, wordId);
-        showToast(next ? "Đã lưu từ vào Thẻ từ của tôi ⭐" : "Đã bỏ lưu từ khỏi Thẻ từ");
-        renderDict();
-      });
-    });
-
-    // 10. Phát âm từ vựng qua loa TTS
-    document.querySelectorAll("[data-dict-speak]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const text = btn.dataset.dictSpeak;
-        speakChinese(text);
-      });
-    });
-
-    // 11. Bấm vào từ bất kỳ trong kết quả, từ ghép, gợi ý để tra cứu
-    document.querySelectorAll("[data-select-word]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const word = el.dataset.selectWord;
-        performDictionarySearch(word);
-      });
-    });
-
-    // 12. Bấm vào từ trong "Tra cứu gần đây" hoặc "Từ khoá Hót"
-    document.querySelectorAll("[data-history-term], [data-hot-term]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const term = el.dataset.historyTerm || el.dataset.hotTerm;
-        performDictionarySearch(term);
-      });
-    });
-
-    // Xóa từng từ trong lịch sử
-    document.querySelectorAll("[data-del-term]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const term = btn.dataset.delTerm;
-        ProgressStore.removeSearchHistory(term);
-        renderDict();
-      });
-    });
-
-    // Xóa toàn bộ lịch sử
-    document.getElementById("dict-btn-clear-history")?.addEventListener("click", () => {
-      ProgressStore.clearSearchHistory();
-      renderDict();
-      showToast("Đã xóa toàn bộ lịch sử tra cứu.");
-    });
-
-    // Mở rộng / Thu gọn lịch sử
-    document.getElementById("dict-btn-toggle-history")?.addEventListener("click", () => {
-      d.historyExpanded = !d.historyExpanded;
-      renderDict();
-    });
-
-    // 13. Đóng các Modal
-    document.querySelectorAll(".dict-btn-close-modal").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        d.activeModal = null;
-        renderDict();
-      });
-    });
-
-    // Đóng khi nhấp ra ngoài modal backdrop
-    const modalOverlays = [
-      "dict-ocr-modal-backdrop",
-      "dict-draw-modal-backdrop",
-      "dict-radicals-modal-backdrop",
-      "dict-favs-modal-backdrop",
-    ];
-    modalOverlays.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener("click", (e) => {
-          if (e.target === el) {
-            d.activeModal = null;
-            renderDict();
-          }
-        });
-      }
-    });
-
-    // 14. Xử lý OCR Mẫu
-    document.querySelectorAll("[data-ocr-sample]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const val = el.dataset.ocrSample;
-        performDictionarySearch(val);
-      });
-    });
-
-    // Upload ảnh OCR
-    const ocrZone = document.getElementById("ocr-upload-zone");
-    const ocrFileInput = document.getElementById("ocr-file-input");
-    ocrZone?.addEventListener("click", () => ocrFileInput?.click());
-    ocrFileInput?.addEventListener("change", (e) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        showToast("Đang xử lý quét ảnh...");
-        setTimeout(() => {
-          performDictionarySearch("中国");
-        }, 600);
-      }
-    });
-
-    // 15. Chọn bộ thủ trong modal radicals
-    document.querySelectorAll("[data-select-radical]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const rad = el.dataset.selectRadical;
-        performDictionarySearch(rad);
-      });
-    });
-
-    // 16. Bật/tắt chữ mẫu mờ trên Canvas
-    document.getElementById("dict-btn-toggle-guide")?.addEventListener("click", () => {
-      d.showStrokeGuide = !d.showStrokeGuide;
-      renderDict();
-      initCanvasDrawing("handwriting-stroke-canvas", d.selectedChar);
-    });
-
-    // Khởi tạo Canvas vẽ nét cho Subtab Hán tự (nếu đang ở subtab hanzi)
-    if (d.activeSubTab === "hanzi" && d.selectedChar) {
-      initCanvasDrawing("handwriting-stroke-canvas", d.selectedChar);
+    const engineBadge = document.getElementById("handwriting-engine-badge");
+    if (engineBadge) {
+      engineBadge.className = `text-[10px] font-mono shrink-0 ${
+        hw.mode === "online" ? "text-emerald-400" : hw.mode === "offline" ? "text-amber-300" : "text-paper/45"
+      }`;
+      engineBadge.textContent = hw.engineLabel;
     }
 
-    // Khởi tạo Canvas vẽ nét nếu modal viết tay đang mở
-    if (d.activeModal === "draw") {
-      initCanvasDrawing("modal-draw-canvas");
-    }
-  }
+    const candidates =
+      hw.candidates && hw.candidates.length > 0 ? hw.candidates : HandwritingEngine.DEFAULT_CANDIDATES;
+    const activeChar =
+      hw.selectedChar && candidates.includes(hw.selectedChar)
+        ? hw.selectedChar
+        : strokeCount > 0 && candidates.length > 0
+          ? candidates[0]
+          : "";
 
-  // --- ENGINE NHẬN DIỆN CHỮ VIẾT TAY (GOOGLE INPUT TOOLS & OFFLINE FALLBACK) ---
-  let recognitionDebounceTimer = null;
-  let activeRecognitionController = null;
-  let recognitionSeq = 0;
-
-  function updateHandwritingSearchButton(char) {
     const firstSearchBtn = document.getElementById("modal-btn-search-first");
-    if (!firstSearchBtn) return;
-    if (char) {
-      firstSearchBtn.disabled = false;
-      firstSearchBtn.classList.remove("opacity-50", "cursor-not-allowed");
-      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Tìm "${char}"`;
-    } else {
-      firstSearchBtn.disabled = true;
-      firstSearchBtn.classList.add("opacity-50", "cursor-not-allowed");
-      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> Chọn hoặc vẽ chữ`;
+    if (firstSearchBtn) {
+      firstSearchBtn.disabled = !activeChar;
+      firstSearchBtn.classList.toggle("opacity-50", !activeChar);
+      firstSearchBtn.classList.toggle("cursor-not-allowed", !activeChar);
+      firstSearchBtn.innerHTML = `<i data-lucide="search" class="w-3.5 h-3.5"></i> ${
+        activeChar ? `Tìm "${activeChar}"` : "Viết hoặc chọn chữ"
+      }`;
     }
+
+    const candContainer = document.getElementById("handwriting-candidates-container");
+    if (candContainer) {
+      candContainer.innerHTML = renderHandwritingCandidatesHtml(candidates, activeChar, strokeCount > 0);
+    }
+
     refreshIcons();
   }
 
-  function selectHandwritingCandidate(char) {
-    const d = appState.dict;
-    d.handwritingSelectedChar = char || "";
-    updateHandwritingSearchButton(d.handwritingSelectedChar);
-
-    const container = document.getElementById("handwriting-candidates-container");
-    if (!container) return;
-    container.querySelectorAll("[data-select-handwriting-char]").forEach((btn) => {
-      const isSelected = btn.getAttribute("data-select-handwriting-char") === d.handwritingSelectedChar;
-      btn.classList.toggle("handwriting-cand-active", isSelected);
-      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
-    });
-  }
-
-  async function recognizeHandwritingStrokes() {
-    const d = appState.dict;
-    const countBadge = document.getElementById("handwriting-stroke-count");
-    const statusBadge = document.getElementById("handwriting-status-badge");
-    const engineBadge = document.getElementById("handwriting-engine-badge");
-
-    const strokeCount = d.handwritingStrokes.length;
-    if (countBadge) {
-      countBadge.textContent = `${strokeCount} nét`;
-    }
-
-    const currentSeq = ++recognitionSeq;
-    if (activeRecognitionController) {
-      activeRecognitionController.abort();
-      activeRecognitionController = null;
-    }
-
-    if (strokeCount === 0) {
-      d.handwritingCandidates = [];
-      d.handwritingSelectedChar = "";
-      if (statusBadge) {
-        statusBadge.innerHTML = `<span class="text-paper/55">✍️ Hãy viết chữ vào ô</span>`;
-      }
-      if (engineBadge) {
-        engineBadge.textContent = "Google IME & HSK";
-      }
-      updateHandwritingSearchButton("");
-      renderHandwritingCandidates(DEFAULT_HANDWRITING_CHARS);
-      return;
-    }
-
-    if (statusBadge) {
-      statusBadge.innerHTML = `<span class="text-amber-400 flex items-center gap-1.5"><span class="inline-block w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> Đang nhận diện...</span>`;
-    }
-
-    // Chuẩn bị payload ink cho Google Input Tools Handwriting IME API
-    const ink = d.handwritingStrokes.map((stroke) => {
-      const xs = [];
-      const ys = [];
-      const ts = [];
-      const t0 = stroke[0] ? stroke[0].t || 0 : 0;
-      stroke.forEach((pt) => {
-        xs.push(Math.round(pt.x));
-        ys.push(Math.round(pt.y));
-        ts.push(Math.round(pt.t ? Math.max(0, pt.t - t0) : 0));
-      });
-      return [xs, ys, ts];
-    });
-
-    const payload = {
-      app_version: 0.4,
-      api_level: "537.36",
-      device: "537.36",
-      input_type: "0",
-      options: "enable_pre_space",
-      requests: [
-        {
-          writing_guide: {
-            writing_area_width: 280,
-            writing_area_height: 280,
-          },
-          pre_context: "",
-          max_num_results: 14,
-          max_completions: 0,
-          language: "zh",
-          ink: ink,
-        },
-      ],
-    };
-
-    let recognizedChars = [];
-    let isOnline = false;
-
-    const controller = new AbortController();
-    activeRecognitionController = controller;
-    const timeoutId = setTimeout(() => controller.abort(), 3200);
-
-    try {
-      const res = await fetch("https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
-        return;
-      }
-
-      if (res.ok) {
-        const data = await res.json();
-        if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
-          return;
-        }
-        if (data && data[0] === "SUCCESS" && data[1] && data[1][0] && Array.isArray(data[1][0][1])) {
-          const rawList = data[1][0][1];
-          const hanziRegex = /[\u4e00-\u9fa5]/;
-          const validChars = [];
-          rawList.forEach((item) => {
-            if (typeof item === "string" && hanziRegex.test(item)) {
-              const clean = item.trim();
-              if (clean && !validChars.includes(clean)) {
-                validChars.push(clean);
-              }
-            }
-          });
-          if (validChars.length > 0) {
-            recognizedChars = validChars;
-            isOnline = true;
-          }
-        }
-      }
-    } catch (err) {
-      clearTimeout(timeoutId);
-      if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
-        return;
-      }
-      if (err?.name !== "AbortError") {
-        console.warn("Handwriting recognition online request failed, falling back to offline engine:", err);
-      }
-    } finally {
-      if (activeRecognitionController === controller) {
-        activeRecognitionController = null;
-      }
-    }
-
-    if (currentSeq !== recognitionSeq || d.handwritingStrokes.length === 0) {
-      return;
-    }
-
-    // Fallback offline nếu online không trả về kết quả
-    if (!recognizedChars.length) {
-      recognizedChars = getOfflineHandwritingCandidates(strokeCount);
-      isOnline = false;
-    }
-
-    d.handwritingCandidates = recognizedChars;
-    if (!d.handwritingSelectedChar || !recognizedChars.includes(d.handwritingSelectedChar)) {
-      d.handwritingSelectedChar = recognizedChars[0] || "";
-    }
-
-    // Cập nhật giao diện
-    if (statusBadge) {
-      statusBadge.innerHTML = isOnline
-        ? `<span class="text-emerald-400 flex items-center gap-1 font-semibold">✓ Đã nhận diện (${recognizedChars.length} gợi ý)</span>`
-        : `<span class="text-amber-400 flex items-center gap-1 font-semibold">⚡ Dự phòng HSK (${strokeCount} nét)</span>`;
-    }
-    if (engineBadge) {
-      engineBadge.textContent = isOnline ? "Google IME (Online)" : "HSK Offline";
-    }
-
-    updateHandwritingSearchButton(d.handwritingSelectedChar);
-    renderHandwritingCandidates(recognizedChars);
-  }
-
-  function renderHandwritingCandidates(chars) {
-    const container = document.getElementById("handwriting-candidates-container");
-    if (!container) return;
-
-    if (!chars || !chars.length) {
-      container.innerHTML = `
-        <div class="w-full py-2 text-center text-xs text-paper/40 italic">
-          Chưa nhận diện được chữ phù hợp, vui lòng vẽ tiếp hoặc hoàn tác...
-        </div>
-      `;
-      return;
-    }
-
-    const d = appState.dict;
-    const hasStrokes = d.handwritingStrokes.length > 0;
-    const activeChar =
-      d.handwritingSelectedChar && chars.includes(d.handwritingSelectedChar)
-        ? d.handwritingSelectedChar
-        : hasStrokes
-          ? chars[0]
-          : "";
-
-    container.innerHTML = chars
-      .map((char, idx) => {
-        const isFirst = hasStrokes && idx === 0;
-        const isActive = char === activeChar;
-        return `
-          <button type="button" aria-pressed="${isActive ? "true" : "false"}" class="handwriting-cand-btn ${
-            isFirst ? "handwriting-cand-first ring-2 ring-gold/40" : ""
-          } ${isActive ? "handwriting-cand-active" : ""} w-10 h-10 sm:w-11 sm:h-11 rounded-xl glass text-lg sm:text-xl hanzi font-bold flex items-center justify-center transition"
-            data-select-handwriting-char="${char}" title="Chạm để chọn chữ ${char} (chạm đúp để tra ngay)">
-            ${char}
-          </button>
-        `;
-      })
-      .join("");
-  }
-
-  function handleSelectHandwritingChar(char) {
-    if (!char) return;
-    const searchInput = document.getElementById("dict-search-input");
-    if (searchInput) {
-      searchInput.value = char;
-    }
+  function scheduleHandwritingRecognition(delayMs = 200) {
+    const hw = appState.dict.handwriting;
     if (recognitionDebounceTimer) {
       clearTimeout(recognitionDebounceTimer);
       recognitionDebounceTimer = null;
     }
-    if (activeRecognitionController) {
-      activeRecognitionController.abort();
-      activeRecognitionController = null;
+
+    if (hw.strokes.length === 0) {
+      HandwritingEngine.cancelPendingRecognition();
+      AppStore.resetHandwritingModal();
+      updateHandwritingModalUI();
+      return;
     }
-    performDictionarySearch(char);
+
+    hw.mode = "recognizing";
+    hw.statusLabel = "Đang nhận diện nét vẽ...";
+    hw.engineLabel = "Đang xử lý...";
+    updateHandwritingModalUI();
+
+    recognitionDebounceTimer = setTimeout(async () => {
+      recognitionDebounceTimer = null;
+      const result = await HandwritingEngine.recognize(hw.strokes);
+      if (!result || result.cancelled || appState.dict.activeModal !== "draw") return;
+
+      hw.mode = result.mode;
+      hw.isFallback = Boolean(result.isFallback);
+      hw.engineLabel = result.engineLabel;
+      hw.statusLabel = result.statusLabel;
+      hw.candidates = result.candidates || [];
+      hw.selectedChar = hw.strokes.length > 0 && hw.candidates.length > 0 ? hw.candidates[0] : "";
+      updateHandwritingModalUI();
+    }, delayMs);
   }
 
-  // --- ENGINE VẼ NÉT TRÊN CANVAS (POINTER EVENTS: TOUCH & MOUSE) ---
-  function initCanvasDrawing(canvasId, guideChar = null) {
-    const canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
+  function mountActiveDictCanvases() {
     const d = appState.dict;
-    let isDrawing = false;
-    let activePointerId = null;
-    let currentStroke = [];
-    const isModal = canvasId === "modal-draw-canvas";
 
-    canvas.style.touchAction = "none";
-
-    const drawGuidelinesAndGhost = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Nếu có chữ mẫu mờ (chỉ ở tab Hán tự)
-      if (d.showStrokeGuide && guideChar && !isModal) {
-        ctx.save();
-        ctx.font = "bold 190px 'Noto Sans SC', serif";
-        ctx.fillStyle = "rgba(212, 160, 23, 0.16)";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(guideChar, canvas.width / 2, canvas.height / 2 + 10);
-        ctx.restore();
-      }
-
-      // Vẽ lại các nét đã lưu bằng đường cong mượt mà (Quadratic Bezier)
-      ctx.save();
-      ctx.strokeStyle = "#c23a2b";
-      ctx.fillStyle = "#c23a2b";
-      ctx.lineWidth = 8;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      for (const stroke of d.handwritingStrokes) {
-        if (!stroke || !stroke.length) continue;
-        if (stroke.length === 1) {
-          ctx.beginPath();
-          ctx.arc(stroke[0].x, stroke[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (stroke.length === 2) {
-          ctx.beginPath();
-          ctx.moveTo(stroke[0].x, stroke[0].y);
-          ctx.lineTo(stroke[1].x, stroke[1].y);
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(stroke[0].x, stroke[0].y);
-          for (let i = 1; i < stroke.length - 1; i++) {
-            const midX = (stroke[i].x + stroke[i + 1].x) / 2;
-            const midY = (stroke[i].y + stroke[i + 1].y) / 2;
-            ctx.quadraticCurveTo(stroke[i].x, stroke[i].y, midX, midY);
-          }
-          const last = stroke[stroke.length - 1];
-          const secondLast = stroke[stroke.length - 2];
-          ctx.quadraticCurveTo(secondLast.x, secondLast.y, last.x, last.y);
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    };
-
-    drawGuidelinesAndGhost();
-
-    const getPos = (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / (rect.width || 1);
-      const scaleY = canvas.height / (rect.height || 1);
-      return {
-        x: (e.clientX - rect.left) * scaleX,
-        y: (e.clientY - rect.top) * scaleY,
-      };
-    };
-
-    const start = (e) => {
-      if (e.pointerType === "mouse" && e.button !== 0) return;
-      if (isDrawing && activePointerId !== null && e.pointerId !== activePointerId) return;
-      if (e.cancelable) e.preventDefault();
-
-      isDrawing = true;
-      activePointerId = e.pointerId;
-      try {
-        canvas.setPointerCapture?.(e.pointerId);
-      } catch (_) {}
-
-      const pos = getPos(e);
-      const now = Date.now();
-      currentStroke = [{ x: pos.x, y: pos.y, t: now }];
-      d.handwritingStrokes.push(currentStroke);
-      drawGuidelinesAndGhost();
-
-      if (isModal && recognitionDebounceTimer) {
-        clearTimeout(recognitionDebounceTimer);
-        recognitionDebounceTimer = null;
-      }
-    };
-
-    const move = (e) => {
-      if (!isDrawing || e.pointerId !== activePointerId) return;
-      if (e.cancelable) e.preventDefault();
-      const pos = getPos(e);
-      const now = Date.now();
-      const lastPoint = currentStroke[currentStroke.length - 1];
-      if (lastPoint) {
-        const dx = pos.x - lastPoint.x;
-        const dy = pos.y - lastPoint.y;
-        if (dx * dx + dy * dy < 2) return;
-      }
-      currentStroke.push({ x: pos.x, y: pos.y, t: now });
-      drawGuidelinesAndGhost();
-    };
-
-    const end = (e) => {
-      if (!isDrawing) return;
-      if (e && typeof e.pointerId === "number" && e.pointerId !== activePointerId) return;
-      if (e && e.cancelable) e.preventDefault();
-
-      isDrawing = false;
-      try {
-        if (activePointerId !== null) {
-          canvas.releasePointerCapture?.(activePointerId);
-        }
-      } catch (_) {}
-      activePointerId = null;
-      currentStroke = [];
-      drawGuidelinesAndGhost();
-
-      if (isModal) {
-        clearTimeout(recognitionDebounceTimer);
-        const countBadge = document.getElementById("handwriting-stroke-count");
-        if (countBadge) countBadge.textContent = `${d.handwritingStrokes.length} nét`;
-
-        const statusBadge = document.getElementById("handwriting-status-badge");
-        if (statusBadge) {
-          statusBadge.innerHTML = `<span class="text-amber-400 flex items-center gap-1.5"><span class="inline-block w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> Đang nhận diện...</span>`;
-        }
-
-        recognitionDebounceTimer = setTimeout(() => {
-          recognizeHandwritingStrokes();
-        }, 220);
-      }
-    };
-
-    canvas.addEventListener("pointerdown", start);
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", end);
-    canvas.addEventListener("pointercancel", end);
-
-    if (isModal) {
-      // Gán sự kiện nút trong modal
-      document.getElementById("modal-btn-undo-draw")?.addEventListener("click", () => {
-        if (d.handwritingStrokes.length === 0) return;
-        d.handwritingStrokes.pop();
-        drawGuidelinesAndGhost();
-        clearTimeout(recognitionDebounceTimer);
-        recognitionDebounceTimer = null;
-        const countBadge = document.getElementById("handwriting-stroke-count");
-        if (countBadge) countBadge.textContent = `${d.handwritingStrokes.length} nét`;
-        recognitionDebounceTimer = setTimeout(() => {
-          recognizeHandwritingStrokes();
-        }, 120);
-      });
-
-      document.getElementById("modal-btn-clear-draw")?.addEventListener("click", () => {
-        d.handwritingStrokes = [];
-        d.handwritingCandidates = [];
-        d.handwritingSelectedChar = "";
-        drawGuidelinesAndGhost();
-        clearTimeout(recognitionDebounceTimer);
-        recognitionDebounceTimer = null;
-        recognizeHandwritingStrokes();
-      });
-
-      document.getElementById("modal-btn-search-first")?.addEventListener("click", () => {
-        const targetChar =
-          d.handwritingSelectedChar ||
-          (d.handwritingCandidates && d.handwritingCandidates.length > 0 ? d.handwritingCandidates[0] : "");
-        if (targetChar) {
-          handleSelectHandwritingChar(targetChar);
-        } else if (d.handwritingStrokes.length > 0) {
-          const fallback = getOfflineHandwritingCandidates(d.handwritingStrokes.length);
-          if (fallback.length > 0) {
-            handleSelectHandwritingChar(fallback[0]);
-          }
-        } else {
-          showToast("Vui lòng viết hoặc chọn một chữ trước khi tra cứu.", "warning");
-        }
-      });
-
-      const candContainer = document.getElementById("handwriting-candidates-container");
-      candContainer?.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-select-handwriting-char]");
-        if (btn) {
-          selectHandwritingCandidate(btn.dataset.selectHandwritingChar);
-        }
-      });
-      candContainer?.addEventListener("dblclick", (e) => {
-        const btn = e.target.closest("[data-select-handwriting-char]");
-        if (btn) {
-          handleSelectHandwritingChar(btn.dataset.selectHandwritingChar);
-        }
-      });
-    } else {
-      // Nút Hoàn tác & Xóa nét trên tab Hán tự
-      document.getElementById("dict-btn-undo-stroke")?.addEventListener("click", () => {
-        d.handwritingStrokes.pop();
-        drawGuidelinesAndGhost();
-      });
-
-      document.getElementById("dict-btn-clear-canvas")?.addEventListener("click", () => {
-        d.handwritingStrokes = [];
-        drawGuidelinesAndGhost();
+    if (d.activeSubTab === "hanzi" && d.selectedChar) {
+      HandwritingEngine.mountCanvas("handwriting-stroke-canvas", {
+        getStrokes: () => d.practice.strokes,
+        setStrokes: (next) => {
+          d.practice.strokes = next;
+        },
+        getGuideChar: () => (d.practice.showGuide ? d.selectedChar : ""),
+        onStrokesChange: (count) => {
+          const badge = document.getElementById("practice-stroke-count");
+          if (badge) badge.textContent = `${count} nét`;
+        },
       });
     }
+
+    if (d.activeModal === "draw") {
+      HandwritingEngine.mountCanvas("modal-draw-canvas", {
+        getStrokes: () => d.handwriting.strokes,
+        setStrokes: (next) => {
+          d.handwriting.strokes = next;
+        },
+        getGuideChar: () => "",
+        onStrokesChange: (count, reason) => {
+          const countBadge = document.getElementById("handwriting-stroke-count");
+          if (countBadge) countBadge.textContent = `${count} nét`;
+
+          if (reason === "stroke-start") {
+            if (recognitionDebounceTimer) {
+              clearTimeout(recognitionDebounceTimer);
+              recognitionDebounceTimer = null;
+            }
+          } else if (reason === "stroke-end") {
+            scheduleHandwritingRecognition(200);
+          } else if (reason === "undo") {
+            scheduleHandwritingRecognition(120);
+          } else if (reason === "clear") {
+            scheduleHandwritingRecognition(0);
+          }
+        },
+      });
+    }
+  }
+
+  function handleSelectHandwritingChar(char) {
+    const clean = normalizeSearchKeyword(char);
+    if (!clean) return;
+    performDictionarySearch(clean, { showFeedback: true, recordHistory: true });
   }
 
   // --- ENGINE NHẬN DIỆN GIỌNG NÓI (WEB SPEECH RECOGNITION API) ---
@@ -6866,7 +5973,9 @@
     if (d.isListening && d.speechRecognizer) {
       try {
         d.speechRecognizer.stop();
-      } catch (e) {}
+      } catch {
+        // ignore
+      }
       d.isListening = false;
       renderDict();
       return;
@@ -6886,10 +5995,12 @@
       };
 
       recog.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || "";
+        const rawTranscript = e.results?.[0]?.[0]?.transcript || "";
+        // Chuẩn hóa từ khóa từ giọng nói qua hàm duy nhất (cắt dấu câu cuối như 。, ？, ！, khoảng trắng)
+        const cleanTranscript = normalizeSearchKeyword(rawTranscript);
         d.isListening = false;
-        if (transcript) {
-          performDictionarySearch(transcript);
+        if (cleanTranscript) {
+          performDictionarySearch(cleanTranscript, { showFeedback: true, recordHistory: true });
         } else {
           renderDict();
         }
@@ -6903,8 +6014,10 @@
       };
 
       recog.onend = () => {
-        d.isListening = false;
-        renderDict();
+        if (d.isListening) {
+          d.isListening = false;
+          renderDict();
+        }
       };
 
       recog.start();
@@ -6914,6 +6027,334 @@
       renderDict();
       showToast("Không thể khởi động micro.", "error");
     }
+  }
+
+  // --- GẮN SỰ KIỆN ỦY QUYỀN MỘT LẦN DUY NHẤT (ONE-TIME EVENT DELEGATION) ---
+  function bindDelegatedViewEvents() {
+    // 1. Flashcard View Delegation
+    dom.views.flash?.addEventListener("click", (e) => {
+      const words = getFilteredWords();
+      if (!words.length) return;
+      const flash = appState.flash;
+      if (flash.index >= words.length) flash.index = 0;
+      const currentWord = words[flash.index];
+
+      const exampleSpeakBtn = e.target.closest('.word-examples-flash [data-action="speak"]');
+      if (exampleSpeakBtn) {
+        e.stopPropagation();
+        speakChinese(exampleSpeakBtn.dataset.text);
+        return;
+      }
+
+      if (e.target.closest(".word-examples-flash")) {
+        return;
+      }
+
+      if (e.target.closest("#flash-speak-front") || e.target.closest("#flash-speak-back")) {
+        e.stopPropagation();
+        speakChinese(currentWord.hanzi);
+        return;
+      }
+
+      if (e.target.closest("#flash-btn-master")) {
+        ProgressStore.toggleMastered(appState.currentLevel, currentWord.id);
+        renderFlash();
+        refreshIcons();
+        return;
+      }
+
+      if (e.target.closest("#flash-btn-prev")) {
+        flash.index = (flash.index - 1 + words.length) % words.length;
+        flash.isFlipped = false;
+        renderFlash();
+        refreshIcons();
+        return;
+      }
+
+      if (e.target.closest("#flash-btn-next")) {
+        flash.index = (flash.index + 1) % words.length;
+        flash.isFlipped = false;
+        renderFlash();
+        refreshIcons();
+        return;
+      }
+
+      const cardEl = e.target.closest("#flash-card-element");
+      if (cardEl) {
+        flash.isFlipped = !flash.isFlipped;
+        cardEl.classList.toggle("is-flipped", flash.isFlipped);
+      }
+    });
+
+    dom.views.flash?.addEventListener("change", (e) => {
+      if (e.target.matches(".topic-dropdown")) {
+        appState.selectedTopic = e.target.value;
+        appState.flash.index = 0;
+        appState.flash.isFlipped = false;
+        renderFlash();
+        refreshIcons();
+      }
+    });
+
+    // 2. Grammar View Delegation
+    dom.views.grammar?.addEventListener("click", (e) => {
+      const speakBtn = e.target.closest("[data-speak-text]");
+      if (speakBtn) {
+        speakChinese(speakBtn.dataset.speakText);
+        return;
+      }
+
+      const practiceBtn = e.target.closest("[data-practice-grammar]");
+      if (practiceBtn) {
+        const gId = Number(practiceBtn.dataset.practiceGrammar);
+        const item = typeof GRAMMAR_DATA !== "undefined" ? GRAMMAR_DATA.find((x) => x.id === gId) : null;
+        if (item) {
+          startSentenceModule(item);
+          switchView("sentence");
+        }
+        return;
+      }
+
+      if (e.target.closest("[data-grammar-clear-query]")) {
+        AppStore.setSearchQuery("", { normalize: true });
+        syncSearchBarUI({ forceInputValue: true });
+        renderGrammar();
+        refreshIcons();
+        return;
+      }
+
+      if (e.target.closest("#grammar-toggle-compare")) {
+        appState.grammar.showComparisons = !appState.grammar.showComparisons;
+        renderGrammar();
+        refreshIcons();
+        return;
+      }
+
+      const partBtn = e.target.closest("[data-grammar-part]");
+      if (partBtn) {
+        appState.grammar.partId = partBtn.dataset.grammarPart;
+        appState.grammar.showComparisons = false;
+        renderGrammar();
+        refreshIcons();
+      }
+    });
+
+    // 3. Smart Dictionary & Modals Delegation (1 listener duy nhất, không bao giờ gán chồng)
+    // Khóa ngay các tiến trình nhận diện bất đồng bộ khi người dùng đặt tay bấm vào chữ gợi ý để chống đua DOM giữa pointerdown và click
+    dom.views.dict?.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("[data-select-handwriting-char], #modal-btn-search-first")) {
+        if (recognitionDebounceTimer) {
+          clearTimeout(recognitionDebounceTimer);
+          recognitionDebounceTimer = null;
+        }
+        HandwritingEngine.cancelPendingRecognition();
+      }
+    });
+
+    dom.views.dict?.addEventListener("click", (e) => {
+      const d = appState.dict;
+
+      if (e.target.closest("#dict-btn-back")) {
+        switchView("study");
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-ocr")) {
+        d.activeModal = "ocr";
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-draw")) {
+        AppStore.resetHandwritingModal();
+        d.activeModal = "draw";
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-radicals")) {
+        d.activeModal = "radicals";
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-favs")) {
+        d.activeModal = "favs";
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-voice")) {
+        toggleDictVoiceRecognition();
+        return;
+      }
+
+      // Đóng modal khi bấm nút X hoặc bấm ra nền mờ backdrop
+      if (
+        e.target.closest(".dict-btn-close-modal") ||
+        (e.target.classList && e.target.classList.contains("dict-modal-overlay"))
+      ) {
+        if (recognitionDebounceTimer) {
+          clearTimeout(recognitionDebounceTimer);
+          recognitionDebounceTimer = null;
+        }
+        HandwritingEngine.cancelPendingRecognition();
+        d.activeModal = null;
+        renderDict();
+        return;
+      }
+
+      // Nút trong Modal Viết tay (Hoàn tác / Xóa hết / Tìm / Chọn chữ gợi ý)
+      if (e.target.closest("#modal-btn-undo-draw")) {
+        HandwritingEngine.getCanvasHandle("modal-draw-canvas")?.undo();
+        return;
+      }
+
+      if (e.target.closest("#modal-btn-clear-draw")) {
+        HandwritingEngine.getCanvasHandle("modal-draw-canvas")?.clear();
+        return;
+      }
+
+      if (e.target.closest("#modal-btn-search-first")) {
+        const hw = d.handwriting;
+        const targetChar =
+          hw.selectedChar ||
+          (hw.candidates && hw.candidates.length > 0 ? hw.candidates[0] : "") ||
+          (hw.strokes.length > 0 ? HandwritingEngine.recognizeOfflineByStrokes(hw.strokes).candidates[0] : "");
+        if (targetChar) {
+          handleSelectHandwritingChar(targetChar);
+        } else {
+          showToast("Vui lòng viết hoặc chọn một chữ gợi ý trước khi tra cứu.", "warning");
+        }
+        return;
+      }
+
+      const hwCandBtn = e.target.closest("[data-select-handwriting-char]");
+      if (hwCandBtn) {
+        handleSelectHandwritingChar(hwCandBtn.dataset.selectHandwritingChar);
+        return;
+      }
+
+      // Nút trong Khung tập viết Hán tự (米字格)
+      if (e.target.closest("#dict-btn-toggle-guide")) {
+        d.practice.showGuide = !d.practice.showGuide;
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-undo-stroke")) {
+        HandwritingEngine.getCanvasHandle("handwriting-stroke-canvas")?.undo();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-clear-canvas")) {
+        HandwritingEngine.getCanvasHandle("handwriting-stroke-canvas")?.clear();
+        return;
+      }
+
+      // Phát âm TTS (ưu tiên kiểm tra trước các thẻ cha có data-select-word)
+      const speakBtn = e.target.closest("[data-dict-speak]");
+      if (speakBtn) {
+        e.stopPropagation();
+        speakChinese(speakBtn.dataset.dictSpeak);
+        return;
+      }
+
+      // Đánh dấu sao yêu thích
+      const favBtn = e.target.closest("[data-dict-toggle-fav]");
+      if (favBtn) {
+        e.stopPropagation();
+        const next = ProgressStore.toggleFavorite(favBtn.dataset.dictLevel, favBtn.dataset.dictToggleFav);
+        showToast(next ? "Đã lưu từ vào Thẻ từ của tôi ⭐" : "Đã bỏ lưu từ khỏi Thẻ từ");
+        renderDict();
+        return;
+      }
+
+      // Xóa 1 mục trong lịch sử tra cứu
+      const delHistBtn = e.target.closest("[data-del-term]");
+      if (delHistBtn) {
+        e.stopPropagation();
+        ProgressStore.removeSearchHistory(delHistBtn.dataset.delTerm);
+        renderDict();
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-clear-history")) {
+        ProgressStore.clearSearchHistory();
+        renderDict();
+        showToast("Đã xóa toàn bộ lịch sử tra cứu.");
+        return;
+      }
+
+      if (e.target.closest("#dict-btn-toggle-history")) {
+        d.historyExpanded = !d.historyExpanded;
+        renderDict();
+        return;
+      }
+
+      // Chuyển subtab Từ điển
+      const subtabBtn = e.target.closest(".dict-subtab-btn");
+      if (subtabBtn) {
+        d.activeSubTab = subtabBtn.dataset.subtab;
+        renderDict();
+        return;
+      }
+
+      const quickTabBtn = e.target.closest("[data-quick-tab]");
+      if (quickTabBtn) {
+        d.activeSubTab = quickTabBtn.dataset.quickTab;
+        renderDict();
+        return;
+      }
+
+      const pickCharBtn = e.target.closest("[data-pick-char]");
+      if (pickCharBtn) {
+        d.selectedChar = pickCharBtn.dataset.pickChar;
+        AppStore.resetPracticeCanvas();
+        renderDict();
+        return;
+      }
+
+      const selectWordEl = e.target.closest("[data-select-word]");
+      if (selectWordEl) {
+        performDictionarySearch(selectWordEl.dataset.selectWord);
+        return;
+      }
+
+      const histOrHotEl = e.target.closest("[data-history-term], [data-hot-term]");
+      if (histOrHotEl) {
+        performDictionarySearch(histOrHotEl.dataset.historyTerm || histOrHotEl.dataset.hotTerm);
+        return;
+      }
+
+      const ocrSampleEl = e.target.closest("[data-ocr-sample]");
+      if (ocrSampleEl) {
+        performDictionarySearch(ocrSampleEl.dataset.ocrSample);
+        return;
+      }
+
+      if (e.target.closest("#ocr-upload-zone")) {
+        document.getElementById("ocr-file-input")?.click();
+        return;
+      }
+
+      const radicalEl = e.target.closest("[data-select-radical]");
+      if (radicalEl) {
+        performDictionarySearch(radicalEl.dataset.selectRadical);
+      }
+    });
+
+    dom.views.dict?.addEventListener("change", (e) => {
+      if (e.target.id === "ocr-file-input") {
+        const file = e.target.files?.[0];
+        if (file) {
+          showToast("Đang xử lý quét ảnh mẫu...");
+          setTimeout(() => {
+            performDictionarySearch("中国");
+          }, 500);
+        }
+      }
+    });
   }
 
   // ============================================================
@@ -7052,29 +6493,44 @@
       });
     });
 
-    // 3. Search Bar with 150ms Debounce & Dict Integration
-    const debouncedSearch = debounce((query) => {
-      appState.searchQuery = query;
-      appState.study.renderedCount = appState.study.chunkSize;
-      if (dom.searchClearBtn) {
-        dom.searchClearBtn.classList.toggle("hidden", !query);
-      }
-      if (appState.currentTab === "dict") {
-        appState.dict.query = query;
-        if (query.trim()) ProgressStore.addSearchHistory(query.trim());
-        renderDict();
-      } else if (appState.currentTab === "home") {
-        switchView("dict");
-        appState.dict.query = query;
-        if (query.trim()) ProgressStore.addSearchHistory(query.trim());
-        renderDict();
+    // 3. Ô tìm kiếm chính duy nhất (#search-input - Single Source of Truth)
+    let historyCommitTimer = null;
+    const scheduleCleanHistorySave = (rawVal) => {
+      if (historyCommitTimer) clearTimeout(historyCommitTimer);
+      const clean = normalizeSearchKeyword(rawVal);
+      if (!clean) return;
+      historyCommitTimer = setTimeout(() => {
+        historyCommitTimer = null;
+        if (appState.currentTab === "dict") {
+          const latestClean = AppStore.getNormalizedSearchQuery();
+          if (latestClean && latestClean === clean) {
+            ProgressStore.addSearchHistory(latestClean);
+          }
+        }
+      }, 900);
+    };
+
+    const debouncedSearch = debounce((rawQuery) => {
+      AppStore.setSearchQuery(rawQuery, { normalize: false });
+      syncSearchBarUI();
+
+      const tabsSupportingLocalFilter = new Set(["dict", "study", "flash", "grammar"]);
+      if (!tabsSupportingLocalFilter.has(appState.currentTab)) {
+        if (normalizeSearchKeyword(rawQuery)) {
+          switchView("dict");
+        } else {
+          renderActiveView();
+        }
       } else {
         renderActiveView();
+      }
+
+      if (appState.currentTab === "dict") {
+        scheduleCleanHistorySave(rawQuery);
       }
     }, 150);
 
     dom.searchInput?.addEventListener("focus", () => {
-      // Khi click vào thanh tìm kiếm ở trang chủ, chuyển ngay sang từ điển tra cứu thông minh
       if (appState.currentTab === "home") {
         switchView("dict");
       }
@@ -7084,17 +6540,63 @@
       debouncedSearch(e.target.value);
     });
 
+    dom.searchInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (historyCommitTimer) {
+          clearTimeout(historyCommitTimer);
+          historyCommitTimer = null;
+        }
+        const clean = normalizeSearchKeyword(dom.searchInput.value);
+        if (!clean) {
+          AppStore.setSearchQuery("", { normalize: true });
+          syncSearchBarUI({ forceInputValue: true });
+          renderActiveView();
+          return;
+        }
+        if (appState.currentTab === "study" || appState.currentTab === "flash" || appState.currentTab === "grammar") {
+          AppStore.setSearchQuery(clean, { normalize: true });
+          syncSearchBarUI({ forceInputValue: true });
+          renderActiveView();
+        } else {
+          performDictionarySearch(clean, { showFeedback: true, recordHistory: true });
+        }
+      }
+    });
+
     dom.searchClearBtn?.addEventListener("click", () => {
-      if (dom.searchInput) dom.searchInput.value = "";
-      debouncedSearch("");
+      if (historyCommitTimer) {
+        clearTimeout(historyCommitTimer);
+        historyCommitTimer = null;
+      }
+      AppStore.setSearchQuery("", { normalize: true });
+      syncSearchBarUI({ forceInputValue: true });
+      renderActiveView();
+      dom.searchInput?.focus();
+    });
+
+    dom.searchLangToggle?.addEventListener("click", () => {
+      appState.dict.langMode = appState.dict.langMode === "cn" ? "vi" : "cn";
+      syncSearchBarUI();
+      if (appState.currentTab === "dict") {
+        renderDict();
+      }
+      showToast(
+        `Chuyển sang ưu tiên tìm kiếm ${appState.dict.langMode === "cn" ? "Tiếng Trung / Pinyin" : "Nghĩa Tiếng Việt"}`
+      );
     });
 
     // 4. ProgressStore CustomEvent Synchronization
     window.addEventListener("hsk:progress-updated", () => {
       renderProgress();
+      if (appState.currentTab === "dict" && !AppStore.getNormalizedSearchQuery()) {
+        renderDict();
+      }
     });
 
-    // 5. Initialize Subsystems
+    // 5. Initialize One-Time Delegated Listeners & Subsystems
+    bindDelegatedViewEvents();
+    bindQuizDelegatedEvents();
     initBackupRestoreEngine();
     initMobileDrawerEvents();
     initMobileKeyboardSafeZone();
