@@ -1277,7 +1277,7 @@
             </div>
 
             <!-- Mặt sau (Back): Hán tự nhỏ, Pinyin vàng, Nghĩa tiếng Việt, Ví dụ, Nút loa -->
-            <div class="flip-face flip-back select-none overflow-y-auto">
+            <div class="flip-face flip-back select-none">
               <div class="flex-1 flex flex-col items-center justify-center w-full text-center">
                 <p class="hanzi text-3xl sm:text-4xl text-paper/70 font-medium mb-1">${currentWord.hanzi}</p>
                 <p class="text-lg sm:text-xl text-gold font-bold mb-2 tracking-wide">${currentWord.pinyin}</p>
