@@ -2,7 +2,7 @@ const HSK_LEVELS = [
   { id: 1, name: "HSK 1 (3.0)", totalWords: 318, enabled: true },
   { id: 2, name: "HSK 2 (3.0)", totalWords: 205, enabled: true },
   { id: 3, name: "HSK 3 (3.0)", totalWords: 492, enabled: true },
-  { id: 4, name: "HSK 4 (3.0)", totalWords: 117, enabled: true },
+  { id: 4, name: "HSK 4 (3.0)", totalWords: 891, enabled: true },
 ];
 
 const TOPICS = [

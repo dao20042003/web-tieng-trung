@@ -433,13 +433,16 @@
             const list = DataStore.getVocab({ level: appState.currentLevel, topicId: topic.id });
             const done = ProgressStore.countMastered(appState.currentLevel, list);
             const pct = list.length ? Math.round((done / list.length) * 100) : 0;
-            const topicNum = String(idx + 1).padStart(2, "0");
+            const topicNum = topic.badge || String(idx + 1).padStart(2, "0");
+            const topicBadgeClass = topic.badge
+              ? "text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gold/15 text-gold border border-gold/30"
+              : "text-xs font-mono text-gold/80 font-bold tracking-wider";
 
             return `
               <article class="glass-card p-5 flex flex-col justify-between group">
                 <div>
                   <div class="flex justify-between items-start">
-                    <span class="text-xs font-mono text-gold/80 font-bold tracking-wider">${topicNum}</span>
+                    <span class="${topicBadgeClass}">${topicNum}</span>
                     <span class="text-xs text-paper/40">${list.length} từ</span>
                   </div>
                   <h3 class="hanzi text-xl font-bold mt-3 text-paper group-hover:text-gold transition">${topic.cn}</h3>
