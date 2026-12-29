@@ -1,9 +1,9 @@
-﻿// ============================================================
+// ============================================================
 // HSK 3 (3.0) – Dữ liệu từ vựng (973 từ)
 // Nguồn: Chuẩn HSK 3.0 phân loại theo 12 chủ đề
 // ============================================================
 
-const HSK3_TOPICS = [
+export const HSK3_EXTENDED_TOPICS = [
   { id: "hsk3_t1", level: 3, name: "Con người, Gia đình & Xưng hô", cn: "人物与家庭", count: 80 },
   { id: "hsk3_t2", level: 3, name: "Nghề nghiệp, Trường học & Y tế", cn: "职业、学习与医疗", count: 45 },
   { id: "hsk3_t3", level: 3, name: "Thời gian, Lịch trình & Thời tiết", cn: "时间与天气", count: 26 },
@@ -18,7 +18,7 @@ const HSK3_TOPICS = [
   { id: "hsk3_t12", level: 3, name: "Phó từ, Giới từ, Liên từ & Ngữ khí", cn: "副词、介词、连词与日常交际", count: 105 },
 ];
 
-const HSK3_VOCAB = [
+export const HSK3_EXTENDED_VOCAB = [
   // ── Chủ đề 1: Con người, Gia đình & Xưng hô ──
   { id: 10001, level: 3, topicId: "hsk3_t1", hanzi: "保安", pinyin: "bǎo’ān", meaning: "Bảo vệ (người)", pos: "danh từ" },
   { id: 10002, level: 3, topicId: "hsk3_t1", hanzi: "表明", pinyin: "biǎomíng", meaning: "Thể hiện, bày tỏ", pos: "động từ" },
@@ -1017,15 +1017,3 @@ const HSK3_VOCAB = [
   { id: 10973, level: 3, topicId: "hsk3_t12", hanzi: "总是", pinyin: "zǒngshì", meaning: "Luôn luôn, lúc nào cũng", pos: "Phó từ" },
 
 ];
-
-if (typeof TOPICS !== "undefined") {
-  HSK3_TOPICS.forEach((t) => {
-    if (!TOPICS.find((x) => x.id === t.id)) TOPICS.push(t);
-  });
-}
-if (typeof VOCAB_DATA !== "undefined") {
-  HSK3_VOCAB.forEach((w) => {
-    if (!VOCAB_DATA.find((x) => x.id === w.id)) VOCAB_DATA.push(w);
-  });
-}
-

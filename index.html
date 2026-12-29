@@ -39,7 +39,7 @@
         },
       };
     </script>
-    <link rel="stylesheet" href="css/style.css?v=20261221_clean1" />
+    <link rel="stylesheet" href="css/style.css?v=20261229_mvc" />
   </head>
   <body class="antialiased selection:bg-gold/30 selection:text-gold">
     <!-- Mobile Header Bar (Chỉ hiển thị trên thiết bị di động & tablet) -->
@@ -288,17 +288,23 @@
     <!-- Toast Notification Container -->
     <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 pointer-events-none" aria-live="polite"></div>
 
-    <!-- Scripts Loader -->
+    <!-- Scripts Loader (ES Modules MVC Architecture) -->
+    <script>
+      if (window.location.protocol === "file:") {
+        document.addEventListener("DOMContentLoaded", function () {
+          const homeEl = document.getElementById("view-home");
+          if (homeEl) {
+            homeEl.innerHTML =
+              '<div class="max-w-xl mx-auto mt-8 glass-card rounded-3xl p-6 sm:p-8 border border-amber-400/40 space-y-3">' +
+              '<p class="text-xs uppercase tracking-wider text-amber-300 font-bold">Yêu cầu chạy qua Local HTTP Server</p>' +
+              '<h3 class="text-lg sm:text-xl font-bold text-paper">Ứng dụng sử dụng chuẩn ES Modules (&lt;script type="module"&gt;)</h3>' +
+              '<p class="text-xs sm:text-sm text-paper/75 leading-relaxed">Trình duyệt chặn nạp ES Modules trực tiếp qua giao thức <code>file://</code> (CORS). Vui lòng mở dự án qua Local Server như <strong>VS Code Live Server</strong> (<code>http://127.0.0.1:5500</code>), <code>npx serve .</code> hoặc <code>python -m http.server 8080</code>.</p>' +
+              "</div>";
+          }
+        });
+      }
+    </script>
     <script src="js/lucide.min.js"></script>
-    <script src="js/data.js?v=20261229_hsk4_20"></script>
-    <script src="js/data-hsk2.js?v=20261217_ex_all"></script>
-    <script src="js/data-hsk3-sach.js?v=20261217_ex_all"></script>
-    <script src="js/data-hsk4.js?v=20261229_hsk4_20"></script>
-    <script src="js/data-sentences.js?v=20261217_ex_all"></script>
-    <script src="js/data-grammar.js?v=20261217_ex_all"></script>
-    <script src="js/data-reading.js?v=20261217_ex_all"></script>
-    <script src="js/storage.js?v=20261221_clean1"></script>
-    <script src="js/store.js?v=20261221_clean1"></script>
-    <script src="js/app.js?v=20261229_hsk4_20"></script>
+    <script type="module" src="js/main.js"></script>
   </body>
 </html>

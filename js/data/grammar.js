@@ -2,7 +2,7 @@
 // HSK Lexis – Hệ thống Ngữ pháp tiếng Trung (70 cấu trúc trọng tâm & Bảng so sánh)
 // ============================================================
 
-const GRAMMAR_PARTS = [
+export const GRAMMAR_PARTS = [
   { id: "part1", name: "Phần 1: Trật tự từ & Câu cơ bản", short: "Trật tự từ & Câu hỏi" },
   { id: "part2", name: "Phần 2: Cấu trúc so sánh", short: "So sánh" },
   { id: "part3", name: "Phần 3: Hành động đồng thời & Liên kết", short: "Liên kết câu" },
@@ -15,7 +15,7 @@ const GRAMMAR_PARTS = [
   { id: "part10", name: "Phần 10: Khẩu ngữ & Biểu đạt số lượng", short: "Khẩu ngữ & Số lượng" },
 ];
 
-const GRAMMAR_DATA = [
+export const GRAMMAR_DATA = [
   // ── Phần 1: Trật tự từ & Câu cơ bản (1–5) ──
   {
     id: 1,
@@ -980,7 +980,7 @@ const GRAMMAR_DATA = [
 ];
 
 // Phần 11: Bảng so sánh các cặp cấu trúc dễ nhầm
-const GRAMMAR_COMPARISONS = [
+export const GRAMMAR_COMPARISONS = [
   {
     id: "cmp_1",
     pair: "就 vs 才",

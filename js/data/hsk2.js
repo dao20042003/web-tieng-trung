@@ -4,7 +4,7 @@
 // Tự động tổng hợp pinyin + nghĩa từ chuẩn HSK 2.0 / 3.0
 // ============================================================
 
-const HSK2_TOPICS = [
+export const HSK2_TOPICS = [
   { id: "hsk2_t1", level: 2, name: "Giao tiếp & Cuộc sống hàng ngày", cn: "日常交际与生活", count: 22 },
   { id: "hsk2_t2", level: 2, name: "Đi lại & Phương tiện", cn: "出行与交通", count: 18 },
   { id: "hsk2_t3", level: 2, name: "Mua sắm & Màu sắc", cn: "购物与颜色", count: 18 },
@@ -18,7 +18,7 @@ const HSK2_TOPICS = [
 ];
 
 // Dùng ID bắt đầu từ 5000 để không trùng với HSK 1 (1–482)
-const HSK2_VOCAB = [
+export const HSK2_VOCAB = [
   // ── Chủ đề 1: Giao tiếp & Cuộc sống hàng ngày ──────────────
   { id: 5001, level: 2, topicId: "hsk2_t1", hanzi: "就", pinyin: "jiù", meaning: "liền, ngay, chính là", examples: [{ zh: "我吃完饭就去学校。", pinyin: "Wǒ chī wán fàn jiù qù xuéxiào.", vi: "Tôi ăn cơm xong là đi học ngay." }] },
   { id: 5002, level: 2, topicId: "hsk2_t1", hanzi: "给", pinyin: "gěi", meaning: "cho, tặng, đưa cho", examples: [{ zh: "他给我买了一杯奶茶。", pinyin: "Tā gěi wǒ mǎile yì bēi nǎichá.", vi: "Anh ấy mua cho tôi một cốc trà sữa." }] },
@@ -246,15 +246,3 @@ const HSK2_VOCAB = [
   { id: 5204, level: 2, topicId: "hsk2_t2", hanzi: "从", pinyin: "cóng", meaning: "từ (nơi/thời gian)", examples: [{ zh: "我从家到学校要二十分钟。", pinyin: "Wǒ cóng jiā dào xuéxiào yào èrshí fēnzhōng.", vi: "Tôi đi từ nhà đến trường mất 20 phút." }] },
   { id: 5205, level: 2, topicId: "hsk2_t6", hanzi: "好", pinyin: "hǎo", meaning: "tốt, được rồi (đồng ý)", examples: [{ zh: "好，明天早上八点见！", pinyin: "Hǎo, míngtiān zǎoshang bā diǎn jiàn!", vi: "Được rồi, 8 giờ sáng mai gặp nhé!" }] },
 ];
-
-// Gộp vào DataStore toàn cục
-if (typeof TOPICS !== "undefined") {
-  HSK2_TOPICS.forEach((t) => {
-    if (!TOPICS.find((x) => x.id === t.id)) TOPICS.push(t);
-  });
-}
-if (typeof VOCAB_DATA !== "undefined") {
-  HSK2_VOCAB.forEach((w) => {
-    if (!VOCAB_DATA.find((x) => x.id === w.id)) VOCAB_DATA.push(w);
-  });
-}

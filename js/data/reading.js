@@ -5,7 +5,7 @@
 // 2. Reading Comprehension (阅读理解) - Đọc đoạn văn trả lời câu hỏi
 // ============================================================
 
-const READING_DATA = [
+export const READING_DATA = [
   // ══════════════════════════════════════════════════════════
   // HSK 1 (12 bài đọc)
   // ══════════════════════════════════════════════════════════
@@ -598,17 +598,3 @@ const READING_DATA = [
     correctIndex: 1
   }
 ];
-
-// Helper methods gắn vào DataStore nếu DataStore đã tồn tại
-if (typeof DataStore !== "undefined") {
-  DataStore.getReadings = function({ level, type } = {}) {
-    return READING_DATA.filter((r) => {
-      if (level != null && r.level !== Number(level)) return false;
-      if (type && type !== "all" && r.type !== type) return false;
-      return true;
-    });
-  };
-  DataStore.getReadingById = function(id) {
-    return READING_DATA.find((r) => r.id === id) || null;
-  };
-}

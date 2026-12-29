@@ -3,7 +3,7 @@
 // Nguồn: ON_TAP_TU_VUNG_HSK3.docx (492 từ)
 // ============================================================
 
-const HSK3_SACH_TOPICS = [
+export const HSK3_SACH_TOPICS = [
   { id: "hsk3_sach_t1", level: 3, name: "Bài 1 (Từ 1–50)", cn: "第一课 (1–50)", count: 50 },
   { id: "hsk3_sach_t2", level: 3, name: "Bài 2 (Từ 51–100)", cn: "第二课 (51–100)", count: 50 },
   { id: "hsk3_sach_t3", level: 3, name: "Bài 3 (Từ 101–150)", cn: "第三课 (101–150)", count: 50 },
@@ -16,7 +16,7 @@ const HSK3_SACH_TOPICS = [
   { id: "hsk3_sach_t10", level: 3, name: "Bài 10 (Từ 451–492)", cn: "第十课 (451–492)", count: 42 },
 ];
 
-const HSK3_SACH_VOCAB = [
+export const HSK3_SACH_VOCAB = [
   // ── Bài 1 (1–50) ──
   { id: 30001, level: 3, topicId: "hsk3_sach_t1", topic: "Bài 1 (Từ 1–50)", hanzi: "以为", pinyin: "yǐwéi", meaning: "tưởng rằng", examples: [{ zh: "我以为今天不上课呢。", pinyin: "Wǒ yǐwéi jīntiān bú shàngkè ne.", vi: "Tôi tưởng rằng hôm nay không phải đi học chứ." }] },
   { id: 30002, level: 3, topicId: "hsk3_sach_t1", topic: "Bài 1 (Từ 1–50)", hanzi: "像", pinyin: "xiàng", meaning: "giống", examples: [{ zh: "她长得真像她妈妈。", pinyin: "Tā zhǎng de zhēn xiàng tā māma.", vi: "Cô ấy lớn lên trông rất giống mẹ của mình." }] },
@@ -530,13 +530,5 @@ const HSK3_SACH_VOCAB = [
   { id: 30492, level: 3, topicId: "hsk3_sach_t10", topic: "Bài 10 (Từ 451–492)", hanzi: "发展", pinyin: "fāzhǎn", meaning: "phát triển", examples: [{ zh: "近年来这个城市的经济发展很快。", pinyin: "Jìnnián lái zhège chéngshì de jīngjì fāzhǎn hěn kuài.", vi: "Những năm gần đây kinh tế thành phố này phát triển rất nhanh." }] },
 ];
 
-if (typeof TOPICS !== "undefined") {
-  HSK3_SACH_TOPICS.forEach((t) => {
-    if (!TOPICS.find((x) => x.id === t.id)) TOPICS.push(t);
-  });
-}
-if (typeof VOCAB_DATA !== "undefined") {
-  HSK3_SACH_VOCAB.forEach((w) => {
-    if (!VOCAB_DATA.find((x) => x.id === w.id)) VOCAB_DATA.push(w);
-  });
-}
+export const HSK3_TOPICS = HSK3_SACH_TOPICS;
+export const HSK3_VOCAB = HSK3_SACH_VOCAB;
